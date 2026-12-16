@@ -1,44 +1,49 @@
-using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using LiveChartsCore;
-using LiveChartsCore.Defaults;
-using LiveChartsCore.Kernel.Sketches;
-using LiveChartsCore.SkiaSharpView;
-using LiveChartsCore.SkiaSharpView.Painting;
-using SkiaSharp;
+using Microsoft.UI.Xaml;
+using ScottPlot;
+using ScottPlot.WinUI;
 using SonarPing.Data;
 using SonarPing.Models;
+using Color = ScottPlot.Color;
 
 namespace SonarPing.ViewModels;
 
 public partial class ChartViewModel : ObservableObject
 {
-    public static readonly TimeSpan ViewportWidth = TimeSpan.FromMinutes(10);
+    // Fluent SystemFillColorSuccess-ish green + soft fill under the line.
+    private static readonly Color SeriesGreen = Color.FromHex("#107C10");
+    private static readonly Color SeriesFill = Color.FromHex("#107C10").WithAlpha(0.28);
+    private static readonly Color OutageFill = Color.FromHex("#C42B1C").WithAlpha(0.18);
+    private static readonly Color OutageEdge = Color.FromHex("#C42B1C").WithAlpha(0.45);
+    private static readonly Color NoDataFill = Color.FromHex("#8A8A8A").WithAlpha(0.10);
+    private static readonly Color WarningLine = Color.FromHex("#9D5D00");
+
+    /// <summary>Half of the 5s ping interval, used to give single-sample outages visible width.</summary>
+    private static readonly double HalfSampleDays = TimeSpan.FromSeconds(2.5).TotalDays;
+
+    /// <summary>
+    /// Gaps larger than ~2× the 5s ping interval mean monitoring was stopped (or the app was closed),
+    /// not packet loss — break the series and shade as "no data".
+    /// </summary>
+    private static readonly double NoDataGapDays = TimeSpan.FromSeconds(12).TotalDays;
 
     private readonly SampleRepository _samples;
     private readonly EventRepository _events;
-    private readonly ObservableCollection<DateTimePoint> _points = new();
-    private readonly Axis _xAxis;
-    private readonly Axis _yAxis;
+    private WinUIPlot? _plotControl;
+    private bool _isDarkTheme;
 
     [ObservableProperty]
-    private DateTimeOffset _viewportStart = DateTimeOffset.UtcNow - ViewportWidth;
+    private DateTimeOffset _viewportStart = DateTimeOffset.UtcNow - TimeSpan.FromMinutes(10);
+
+    [ObservableProperty]
+    private TimeSpan _viewportWidth = TimeSpan.FromMinutes(10);
 
     [ObservableProperty]
     private string _viewportLabel = string.Empty;
 
     [ObservableProperty]
-    private DateTimeOffset _warpDate = DateTimeOffset.Now;
-
-    [ObservableProperty]
-    private TimeSpan _warpTime = DateTimeOffset.Now.TimeOfDay;
-
-    public ISeries[] Series { get; }
-
-    public ICartesianAxis[] XAxes { get; }
-
-    public ICartesianAxis[] YAxes { get; }
+    private string _selectedZoom = "10m";
 
     public DateTimeOffset ViewportEnd => ViewportStart + ViewportWidth;
 
@@ -46,78 +51,85 @@ public partial class ChartViewModel : ObservableObject
     {
         _samples = samples;
         _events = events;
+        UpdateLabel();
+    }
 
-        Series =
-        [
-            new LineSeries<DateTimePoint>
-            {
-                Values = _points,
-                Name = "RTT (ms)",
-                GeometrySize = 4,
-                LineSmoothness = 0,
-                Fill = null,
-                // Null/gap points have historically crashed Skia geometry paths — we omit failures instead.
-                AnimationsSpeed = TimeSpan.Zero,
-                Stroke = new SolidColorPaint(SKColor.Parse("#0078D4"), 2),
-                GeometryStroke = new SolidColorPaint(SKColor.Parse("#0078D4"), 2),
-                GeometryFill = new SolidColorPaint(SKColor.Parse("#0078D4")),
-            }
-        ];
-
-        _xAxis = new Axis
+    public void Attach(WinUIPlot plotControl)
+    {
+        if (_plotControl is not null)
         {
-            Labeler = value =>
-            {
-                try
-                {
-                    return new DateTime((long)value, DateTimeKind.Utc).ToLocalTime().ToString("HH:mm:ss");
-                }
-                catch
-                {
-                    return string.Empty;
-                }
-            },
-            UnitWidth = TimeSpan.FromSeconds(30).Ticks,
-            MinStep = TimeSpan.FromSeconds(30).Ticks,
-            AnimationsSpeed = TimeSpan.Zero,
-        };
-        _yAxis = new Axis
-        {
-            Name = "ms",
-            MinLimit = 0,
-            MaxLimit = 100,
-            AnimationsSpeed = TimeSpan.Zero,
-        };
+            _plotControl.ActualThemeChanged -= OnPlotThemeChanged;
+        }
 
-        XAxes = new ICartesianAxis[] { _xAxis };
-        YAxes = new ICartesianAxis[] { _yAxis };
-
+        _plotControl = plotControl;
+        _plotControl.ActualThemeChanged += OnPlotThemeChanged;
+        SyncThemeFromControl();
+        ConfigureHorizontalOnlyInteraction(_plotControl);
+        ApplyChrome(_plotControl.Plot);
         FollowLiveEdge();
     }
 
-    public void FollowLiveEdge()
+    /// <summary>
+    /// Keep mouse drag / zoom on the time axis only — RTT scale stays auto-fitted.
+    /// </summary>
+    private static void ConfigureHorizontalOnlyInteraction(WinUIPlot plotControl)
     {
-        SetViewport(DateTimeOffset.UtcNow - ViewportWidth);
+        // ScottPlot's WinUI "Save Image" menu crashes unpackaged desktop apps.
+        plotControl.Menu = null;
+
+        plotControl.UserInputProcessor.LeftClickDragPan(
+            enable: true,
+            horizontal: true,
+            vertical: false);
+        plotControl.UserInputProcessor.RightClickDragZoom(
+            enable: true,
+            horizontal: true,
+            vertical: false);
     }
+
+    private void OnPlotThemeChanged(FrameworkElement sender, object args)
+    {
+        SyncThemeFromControl();
+        RefreshPlot();
+    }
+
+    private void SyncThemeFromControl()
+    {
+        if (_plotControl is null)
+        {
+            return;
+        }
+
+        var theme = _plotControl.ActualTheme;
+        if (theme == ElementTheme.Default)
+        {
+            theme = Application.Current.RequestedTheme == ApplicationTheme.Dark
+                ? ElementTheme.Dark
+                : ElementTheme.Light;
+        }
+
+        _isDarkTheme = theme == ElementTheme.Dark;
+    }
+
+    public void FollowLiveEdge() => SetViewport(DateTimeOffset.UtcNow - ViewportWidth);
+
+    public void CenterOn(DateTimeOffset instantUtc) =>
+        SetViewport(instantUtc - TimeSpan.FromTicks(ViewportWidth.Ticks / 2));
 
     public void OnSample(PingSample sample)
     {
         try
         {
             var liveEdge = DateTimeOffset.UtcNow - ViewportWidth;
-            // Stay pinned to live edge when viewport is near now (±15s)
             if (Math.Abs((ViewportStart - liveEdge).TotalSeconds) < 15)
             {
-                ViewportStart = liveEdge;
-                UpdateAxes();
-                UpdateLabel();
-                TrimPointsBefore(ViewportStart);
-                TryAppendPoint(sample);
-                AutoscaleY();
+                SetViewport(liveEdge);
+                return;
             }
-            else if (sample.TimestampUtc >= ViewportStart && sample.TimestampUtc <= ViewportEnd)
+
+            if (sample.TimestampUtc >= ViewportStart && sample.TimestampUtc <= ViewportEnd)
             {
-                RefreshSeries();
+                RefreshPlot();
             }
         }
         catch
@@ -131,9 +143,8 @@ public partial class ChartViewModel : ObservableObject
         try
         {
             ViewportStart = startUtc;
-            RefreshSeries();
-            UpdateAxes();
             UpdateLabel();
+            RefreshPlot();
         }
         catch
         {
@@ -141,64 +152,212 @@ public partial class ChartViewModel : ObservableObject
         }
     }
 
-    public void CenterOn(DateTimeOffset instantUtc)
+    private void RefreshPlot()
     {
-        SetViewport(instantUtc - TimeSpan.FromTicks(ViewportWidth.Ticks / 2));
-    }
-
-    private void RefreshSeries()
-    {
-        var data = _samples.GetInRange(ViewportStart, ViewportEnd);
-        _points.Clear();
-        foreach (var sample in data)
-        {
-            TryAppendPoint(sample);
-        }
-
-        AutoscaleY();
-    }
-
-    private void TryAppendPoint(PingSample sample)
-    {
-        // Only plot finite, successful RTTs. Failed/timeout samples are omitted so
-        // LiveCharts never receives null/NaN geometry data (known crash source).
-        if (!sample.Success || sample.RttMs is not long rtt || rtt < 0)
+        if (_plotControl is null)
         {
             return;
         }
 
-        var utc = DateTime.SpecifyKind(sample.TimestampUtc.UtcDateTime, DateTimeKind.Utc);
-        _points.Add(new DateTimePoint(utc, rtt));
-    }
+        var plot = _plotControl.Plot;
+        plot.Clear();
+        ApplyChrome(plot);
 
-    private void TrimPointsBefore(DateTimeOffset cutoff)
-    {
-        var cutoffUtc = cutoff.UtcDateTime;
-        while (_points.Count > 0 && _points[0].DateTime < cutoffUtc)
-        {
-            _points.RemoveAt(0);
-        }
-    }
+        var data = _samples.GetInRange(ViewportStart, ViewportEnd);
+        var xs = new List<double>(data.Count);
+        var ys = new List<double>(data.Count);
+        var failed = new List<bool>(data.Count);
 
-    private void AutoscaleY()
-    {
-        double max = 0;
-        foreach (var point in _points)
+        foreach (var sample in data)
         {
-            if (point.Value is double value && double.IsFinite(value) && value > max)
+            xs.Add(sample.TimestampUtc.UtcDateTime.ToOADate());
+            failed.Add(!sample.Success);
+            if (sample.Success && sample.RttMs is long rtt && rtt >= 0)
             {
-                max = value;
+                ys.Add(rtt);
+            }
+            else
+            {
+                // Gaps across NaN — packet loss / outage breaks the line.
+                ys.Add(double.NaN);
             }
         }
 
-        _yAxis.MinLimit = 0;
-        _yAxis.MaxLimit = max <= 0 ? 100 : Math.Max(10, max * 1.15);
+        // App stop→start / missing samples → neutral "no data" band (not an outage).
+        AddNoDataRegions(plot, xs);
+
+        // Continuous failed-sample runs → light red region (instead of a dashed critical line).
+        AddOutageRegions(plot, xs, failed);
+
+        // Green RTT line + soft fill to the axis (break on NaN and on long time gaps).
+        AddRttSeries(plot, xs, ys);
+
+        // High-latency warnings stay as dashed markers; outages are the red regions above.
+        foreach (var evt in _events.GetInRange(ViewportStart, ViewportEnd))
+        {
+            if (evt.Kind != EventKind.HighLatency)
+            {
+                continue;
+            }
+
+            var marker = plot.Add.VerticalLine(evt.TimestampUtc.UtcDateTime.ToOADate());
+            marker.Color = WarningLine;
+            marker.LineWidth = 1.25f;
+            marker.LinePattern = LinePattern.DenselyDashed;
+        }
+
+        plot.Axes.Bottom.TickGenerator = new ScottPlot.TickGenerators.DateTimeAutomatic();
+        plot.Axes.SetLimitsX(ViewportStart.UtcDateTime.ToOADate(), ViewportEnd.UtcDateTime.ToOADate());
+
+        var finite = ys.Where(v => !double.IsNaN(v)).ToArray();
+        var max = finite.Length == 0 ? 100 : Math.Max(10, finite.Max() * 1.15);
+        plot.Axes.SetLimitsY(0, max);
+
+        // Re-lock Y after fitting so wheel / residual gestures can't drift the RTT scale.
+        plot.Axes.Rules.Clear();
+        plot.Axes.Rules.Add(new ScottPlot.AxisRules.LockedVertical(plot.Axes.Left, 0, max));
+
+        _plotControl.Refresh();
     }
 
-    private void UpdateAxes()
+    private static void AddNoDataRegions(Plot plot, IReadOnlyList<double> xs)
     {
-        _xAxis.MinLimit = ViewportStart.UtcDateTime.Ticks;
-        _xAxis.MaxLimit = ViewportEnd.UtcDateTime.Ticks;
+        for (var i = 1; i < xs.Count; i++)
+        {
+            var gap = xs[i] - xs[i - 1];
+            if (gap <= NoDataGapDays)
+            {
+                continue;
+            }
+
+            var span = plot.Add.HorizontalSpan(xs[i - 1], xs[i]);
+            span.FillColor = NoDataFill;
+            span.LineWidth = 0;
+        }
+    }
+
+    private static void AddOutageRegions(Plot plot, IReadOnlyList<double> xs, IReadOnlyList<bool> failed)
+    {
+        var i = 0;
+        while (i < failed.Count)
+        {
+            if (!failed[i])
+            {
+                i++;
+                continue;
+            }
+
+            var start = i;
+            while (i < failed.Count && failed[i])
+            {
+                i++;
+            }
+
+            var end = i - 1;
+
+            // Don't paint red over a stop/start hole — only tight failure clusters.
+            if (xs[end] - xs[start] > NoDataGapDays)
+            {
+                continue;
+            }
+
+            var x1 = xs[start] - HalfSampleDays;
+            var x2 = xs[end] + HalfSampleDays;
+            if (x2 <= x1)
+            {
+                x2 = x1 + HalfSampleDays;
+            }
+
+            var span = plot.Add.HorizontalSpan(x1, x2);
+            span.FillColor = OutageFill;
+            span.LineColor = OutageEdge;
+            span.LineWidth = 1;
+            span.LinePattern = LinePattern.DenselyDashed;
+        }
+    }
+
+    private static void AddRttSeries(Plot plot, IReadOnlyList<double> xs, IReadOnlyList<double> ys)
+    {
+        var i = 0;
+        var firstSegment = true;
+        while (i < ys.Count)
+        {
+            while (i < ys.Count && double.IsNaN(ys[i]))
+            {
+                i++;
+            }
+
+            if (i >= ys.Count)
+            {
+                break;
+            }
+
+            var start = i;
+            i++;
+            while (i < ys.Count && !double.IsNaN(ys[i]) && xs[i] - xs[i - 1] <= NoDataGapDays)
+            {
+                i++;
+            }
+
+            var length = i - start;
+            var segX = new double[length];
+            var segY = new double[length];
+            for (var j = 0; j < length; j++)
+            {
+                segX[j] = xs[start + j];
+                segY[j] = ys[start + j];
+            }
+
+            // Explicit area between the curve and y=0 (Scatter.FillYAbove/Below is easy to invert).
+            if (length >= 2)
+            {
+                var baseline = new double[length];
+                var area = plot.Add.FillY(segX, segY, baseline);
+                area.FillStyle.Color = SeriesFill;
+                area.LineStyle.Width = 0;
+            }
+
+            var scatter = plot.Add.Scatter(segX, segY);
+            scatter.Color = SeriesGreen;
+            scatter.LineWidth = 1.0f;
+            scatter.MarkerSize = length == 1 ? 4 : 0;
+            scatter.ConnectStyle = ConnectStyle.Straight;
+            if (firstSegment)
+            {
+                scatter.LegendText = "RTT (ms)";
+                firstSegment = false;
+            }
+        }
+    }
+
+    private void ApplyChrome(Plot plot)
+    {
+        // Match WinUI Fluent card / layer surfaces instead of a stark plot box.
+        if (_isDarkTheme)
+        {
+            plot.FigureBackground.Color = Color.FromHex("#2C2C2C"); // LayerFillColorDefault
+            plot.DataBackground.Color = Color.FromHex("#2C2C2C");
+            plot.Axes.Color(Color.FromHex("#9A9A9A"));
+            plot.Grid.MajorLineColor = Color.FromHex("#3F3F3F");
+        }
+        else
+        {
+            plot.FigureBackground.Color = Color.FromHex("#FFFFFF"); // CardBackgroundFillColorDefault
+            plot.DataBackground.Color = Color.FromHex("#FFFFFF");
+            plot.Axes.Color(Color.FromHex("#5C5C5C")); // TextFillColorSecondary
+            plot.Grid.MajorLineColor = Color.FromHex("#E8E8E8");
+        }
+
+        plot.Grid.MinorLineColor = Colors.Transparent;
+        plot.Axes.Bottom.Label.Text = string.Empty;
+        plot.Axes.Left.Label.Text = "ms";
+        plot.Axes.Left.Label.FontSize = 11;
+        plot.Axes.Bottom.TickLabelStyle.FontSize = 11;
+        plot.Axes.Left.TickLabelStyle.FontSize = 11;
+        plot.Axes.FrameWidth(1);
+        plot.Axes.FrameColor(plot.Grid.MajorLineColor);
+        plot.Legend.IsVisible = false;
+        plot.Title(string.Empty);
     }
 
     private void UpdateLabel()
@@ -209,79 +368,24 @@ public partial class ChartViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void Warp(string offset)
-    {
-        if (!TryParseOffset(offset, out var delta))
-        {
-            return;
-        }
-
-        SetViewport(ViewportStart + delta);
-    }
-
-    [RelayCommand]
-    private void JumpEvent(string args)
-    {
-        var parts = args.Split(':');
-        if (parts.Length != 2)
-        {
-            return;
-        }
-
-        if (!Enum.TryParse<EventSeverity>(parts[0], out var severity))
-        {
-            return;
-        }
-
-        var anchor = ViewportStart + TimeSpan.FromTicks(ViewportWidth.Ticks / 2);
-        PingEvent? evt = parts[1] switch
-        {
-            "prev" => _events.FindPrevious(severity, anchor),
-            "next" => _events.FindNext(severity, anchor),
-            _ => null
-        };
-
-        if (evt is not null)
-        {
-            CenterOn(evt.TimestampUtc);
-        }
-    }
-
-    [RelayCommand]
-    private void WarpToPicker()
-    {
-        var local = new DateTimeOffset(
-            WarpDate.Year, WarpDate.Month, WarpDate.Day,
-            WarpTime.Hours, WarpTime.Minutes, WarpTime.Seconds,
-            TimeZoneInfo.Local.GetUtcOffset(WarpDate.DateTime));
-        CenterOn(local.ToUniversalTime());
-    }
-
-    [RelayCommand]
     private void GoLive() => FollowLiveEdge();
 
-    private static bool TryParseOffset(string token, out TimeSpan delta)
+    [RelayCommand]
+    private void SetZoom(string token)
     {
-        delta = default;
-        if (token.Length < 3)
+        var width = token switch
         {
-            return false;
-        }
-
-        var sign = token[0] == '-' ? -1 : 1;
-        var body = token[0] is '+' or '-' ? token[1..] : token;
-        var unit = body[^1];
-        if (!int.TryParse(body[..^1], out var amount))
-        {
-            return false;
-        }
-
-        delta = unit switch
-        {
-            'm' => TimeSpan.FromMinutes(sign * amount),
-            'h' => TimeSpan.FromHours(sign * amount),
-            _ => TimeSpan.Zero
+            "10m" => TimeSpan.FromMinutes(10),
+            "1h" => TimeSpan.FromHours(1),
+            "4h" => TimeSpan.FromHours(4),
+            _ => ViewportWidth
         };
-        return delta != TimeSpan.Zero || amount == 0;
+
+        SelectedZoom = token;
+        var end = ViewportEnd;
+        ViewportWidth = width;
+
+        // Keep the right edge anchored so zooming feels like a time-window change.
+        SetViewport(end - width);
     }
 }

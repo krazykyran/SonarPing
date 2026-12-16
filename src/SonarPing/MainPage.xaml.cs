@@ -11,6 +11,7 @@ public sealed partial class MainPage : Page
 {
     private ScrollViewer? _logScrollViewer;
     private ItemsStackPanel? _logItemsPanel;
+    private bool _chartAttached;
 
     public MainViewModel ViewModel { get; private set; } = null!;
 
@@ -26,6 +27,18 @@ public sealed partial class MainPage : Page
     {
         EnsureLogScrollHooks();
         ApplyScrollMode();
+        AttachChartIfReady();
+    }
+
+    private void AttachChartIfReady()
+    {
+        if (_chartAttached || ViewModel is null)
+        {
+            return;
+        }
+
+        ViewModel.Chart.Attach(RttChart);
+        _chartAttached = true;
     }
 
     private void EnsureLogScrollHooks()
@@ -62,9 +75,9 @@ public sealed partial class MainPage : Page
         StartStopLabel = ViewModel.IsRunning ? "Stop" : "Start";
         ViewModel.PropertyChanged += ViewModel_PropertyChanged;
         ViewModel.Diagnostics.PropertyChanged += Diagnostics_PropertyChanged;
-        WarpDatePicker.Date = ViewModel.Chart.WarpDate.Date;
         Bindings.Update();
         ApplyScrollMode();
+        AttachChartIfReady();
     }
 
     private void ViewModel_PropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -127,19 +140,6 @@ public sealed partial class MainPage : Page
         {
             ViewModel.Diagnostics.SelectedEntry = entry;
             ViewModel.JumpToDiagnostic(entry);
-        }
-    }
-
-    private void WarpDatePicker_DateChanged(CalendarDatePicker sender, CalendarDatePickerDateChangedEventArgs args)
-    {
-        if (ViewModel is null)
-        {
-            return;
-        }
-
-        if (args.NewDate is DateTimeOffset dto)
-        {
-            ViewModel.Chart.WarpDate = dto;
         }
     }
 

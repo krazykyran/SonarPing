@@ -57,6 +57,9 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
 
         _pingService.SampleRecorded += OnSampleRecorded;
         _pingService.EventRecorded += OnEventRecorded;
+
+        // Start immediately; user stops only when changing host (or pausing).
+        StartMonitoring();
     }
 
     private void OnSampleRecorded(object? sender, PingSample sample)
@@ -108,6 +111,11 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
             return;
         }
 
+        StartMonitoring();
+    }
+
+    private void StartMonitoring()
+    {
         var settings = _settingsRepo.Load();
         settings.Host = string.IsNullOrWhiteSpace(Host) ? "8.8.8.8" : Host.Trim();
         Host = settings.Host;
