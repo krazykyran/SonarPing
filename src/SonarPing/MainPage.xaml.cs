@@ -28,6 +28,7 @@ public sealed partial class MainPage : Page
         EnsureLogScrollHooks();
         ApplyScrollMode();
         AttachChartIfReady();
+        SyncZoomButtons();
     }
 
     private void AttachChartIfReady()
@@ -69,13 +70,16 @@ public sealed partial class MainPage : Page
         {
             ViewModel.PropertyChanged -= ViewModel_PropertyChanged;
             ViewModel.Diagnostics.PropertyChanged -= Diagnostics_PropertyChanged;
+            ViewModel.Chart.PropertyChanged -= Chart_PropertyChanged;
         }
 
         ViewModel = vm;
         StartStopLabel = ViewModel.IsRunning ? "Stop" : "Start";
         ViewModel.PropertyChanged += ViewModel_PropertyChanged;
         ViewModel.Diagnostics.PropertyChanged += Diagnostics_PropertyChanged;
+        ViewModel.Chart.PropertyChanged += Chart_PropertyChanged;
         Bindings.Update();
+        SyncZoomButtons();
         ApplyScrollMode();
         AttachChartIfReady();
     }
@@ -86,6 +90,58 @@ public sealed partial class MainPage : Page
         {
             StartStopLabel = ViewModel.IsRunning ? "Stop" : "Start";
             Bindings.Update();
+        }
+    }
+
+    private void Chart_PropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(ChartViewModel.SelectedZoom))
+        {
+            SyncZoomButtons();
+        }
+
+        if (e.PropertyName is nameof(ChartViewModel.ViewportStartLabel)
+            or nameof(ChartViewModel.ViewportEndLabel))
+        {
+            Bindings.Update();
+        }
+    }
+
+    private void ZoomSegment_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel is null || sender is not FrameworkElement { Tag: string token })
+        {
+            return;
+        }
+
+        ViewModel.Chart.SetZoomCommand.Execute(token);
+        SyncZoomButtons();
+    }
+
+    private void SyncZoomButtons()
+    {
+        if (ViewModel is null)
+        {
+            return;
+        }
+
+        var selected = ViewModel.Chart.SelectedZoom;
+        ApplyZoomAppearance(Zoom10mButton, selected == "10m");
+        ApplyZoomAppearance(Zoom1hButton, selected == "1h");
+        ApplyZoomAppearance(Zoom4hButton, selected == "4h");
+    }
+
+    private static void ApplyZoomAppearance(Button button, bool selected)
+    {
+        if (selected)
+        {
+            button.Background = (Brush)Application.Current.Resources["AccentFillColorDefaultBrush"];
+            button.Foreground = (Brush)Application.Current.Resources["TextOnAccentFillColorPrimaryBrush"];
+        }
+        else
+        {
+            button.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+            button.Foreground = (Brush)Application.Current.Resources["TextFillColorPrimaryBrush"];
         }
     }
 

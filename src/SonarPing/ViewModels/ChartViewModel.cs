@@ -1,7 +1,9 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Input;
 using ScottPlot;
+using ScottPlot.Plottables;
 using ScottPlot.WinUI;
 using SonarPing.Data;
 using SonarPing.Models;
@@ -33,6 +35,20 @@ public partial class ChartViewModel : ObservableObject
     private WinUIPlot? _plotControl;
     private bool _isDarkTheme;
 
+    /// <summary>
+    /// When true, new samples keep the right edge pinned to now.
+    /// Only the Live button turns this on; pan / jump-to-event turn it off.
+    /// </summary>
+    private bool _followLive;
+
+    private IReadOnlyList<PingSample> _viewportSamples = Array.Empty<PingSample>();
+    private Marker? _hoverMarker;
+    private Text? _hoverLabel;
+    private int _hoverIndex = -1;
+
+    /// <summary>Max cursor distance (px) to snap onto a point.</summary>
+    private const float HoverSnapPixels = 28;
+
     [ObservableProperty]
     private DateTimeOffset _viewportStart = DateTimeOffset.UtcNow - TimeSpan.FromMinutes(10);
 
@@ -40,12 +56,26 @@ public partial class ChartViewModel : ObservableObject
     private TimeSpan _viewportWidth = TimeSpan.FromMinutes(10);
 
     [ObservableProperty]
-    private string _viewportLabel = string.Empty;
+    private string _viewportStartLabel = string.Empty;
+
+    [ObservableProperty]
+    private string _viewportEndLabel = string.Empty;
 
     [ObservableProperty]
     private string _selectedZoom = "10m";
 
     public DateTimeOffset ViewportEnd => ViewportStart + ViewportWidth;
+
+    public bool IsZoom10m => SelectedZoom == "10m";
+    public bool IsZoom1h => SelectedZoom == "1h";
+    public bool IsZoom4h => SelectedZoom == "4h";
+
+    partial void OnSelectedZoomChanged(string value)
+    {
+        OnPropertyChanged(nameof(IsZoom10m));
+        OnPropertyChanged(nameof(IsZoom1h));
+        OnPropertyChanged(nameof(IsZoom4h));
+    }
 
     public ChartViewModel(SampleRepository samples, EventRepository events)
     {
@@ -59,10 +89,18 @@ public partial class ChartViewModel : ObservableObject
         if (_plotControl is not null)
         {
             _plotControl.ActualThemeChanged -= OnPlotThemeChanged;
+            _plotControl.PointerReleased -= OnPlotPointerReleased;
+            _plotControl.PointerWheelChanged -= OnPlotPointerWheelChanged;
+            _plotControl.PointerMoved -= OnPlotPointerMoved;
+            _plotControl.PointerExited -= OnPlotPointerExited;
         }
 
         _plotControl = plotControl;
         _plotControl.ActualThemeChanged += OnPlotThemeChanged;
+        _plotControl.PointerReleased += OnPlotPointerReleased;
+        _plotControl.PointerWheelChanged += OnPlotPointerWheelChanged;
+        _plotControl.PointerMoved += OnPlotPointerMoved;
+        _plotControl.PointerExited += OnPlotPointerExited;
         SyncThemeFromControl();
         ConfigureHorizontalOnlyInteraction(_plotControl);
         ApplyChrome(_plotControl.Plot);
@@ -85,6 +123,55 @@ public partial class ChartViewModel : ObservableObject
             enable: true,
             horizontal: true,
             vertical: false);
+    }
+
+    private void OnPlotPointerReleased(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e) =>
+        SyncViewportFromPlot(exitLiveFollow: true);
+
+    private void OnPlotPointerWheelChanged(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        // ScottPlot applies wheel zoom first; adopt limits on the next dispatcher tick.
+        _plotControl?.DispatcherQueue.TryEnqueue(() => SyncViewportFromPlot(exitLiveFollow: true));
+    }
+
+    /// <summary>
+    /// Copy ScottPlot's current X window into our viewport and optionally leave live-follow
+    /// (mouse pan / wheel / right-drag zoom must not keep yanking to now).
+    /// </summary>
+    private void SyncViewportFromPlot(bool exitLiveFollow)
+    {
+        if (_plotControl is null)
+        {
+            return;
+        }
+
+        var limits = _plotControl.Plot.Axes.GetLimits();
+        var startUtc = DateTime.SpecifyKind(DateTime.FromOADate(limits.Left), DateTimeKind.Utc);
+        var endUtc = DateTime.SpecifyKind(DateTime.FromOADate(limits.Right), DateTimeKind.Utc);
+        var newStart = new DateTimeOffset(startUtc, TimeSpan.Zero);
+        var newWidth = endUtc - startUtc;
+        if (newWidth <= TimeSpan.Zero)
+        {
+            return;
+        }
+
+        var startDelta = Math.Abs((newStart - ViewportStart).TotalSeconds);
+        var widthDelta = Math.Abs((newWidth - ViewportWidth).TotalSeconds);
+        if (startDelta < 0.5 && widthDelta < 0.5)
+        {
+            return;
+        }
+
+        if (exitLiveFollow)
+        {
+            _followLive = false;
+        }
+
+        ViewportStart = newStart;
+        ViewportWidth = newWidth;
+        UpdateLabel();
+        // Reload samples for the new window immediately (don't wait for the next ping).
+        RefreshPlot();
     }
 
     private void OnPlotThemeChanged(FrameworkElement sender, object args)
@@ -111,26 +198,31 @@ public partial class ChartViewModel : ObservableObject
         _isDarkTheme = theme == ElementTheme.Dark;
     }
 
-    public void FollowLiveEdge() => SetViewport(DateTimeOffset.UtcNow - ViewportWidth);
+    public void FollowLiveEdge()
+    {
+        _followLive = true;
+        SetViewport(DateTimeOffset.UtcNow - ViewportWidth);
+    }
 
-    public void CenterOn(DateTimeOffset instantUtc) =>
+    public void CenterOn(DateTimeOffset instantUtc)
+    {
+        _followLive = false;
         SetViewport(instantUtc - TimeSpan.FromTicks(ViewportWidth.Ticks / 2));
+    }
 
     public void OnSample(PingSample sample)
     {
         try
         {
-            var liveEdge = DateTimeOffset.UtcNow - ViewportWidth;
-            if (Math.Abs((ViewportStart - liveEdge).TotalSeconds) < 15)
+            if (_followLive)
             {
-                SetViewport(liveEdge);
+                SetViewport(DateTimeOffset.UtcNow - ViewportWidth);
                 return;
             }
 
-            if (sample.TimestampUtc >= ViewportStart && sample.TimestampUtc <= ViewportEnd)
-            {
-                RefreshPlot();
-            }
+            // Keep the current (possibly historical) window painted; don't wait for
+            // the new point to fall inside the viewport before redrawing.
+            RefreshPlot();
         }
         catch
         {
@@ -140,10 +232,10 @@ public partial class ChartViewModel : ObservableObject
 
     public void SetViewport(DateTimeOffset startUtc)
     {
+        ViewportStart = startUtc;
+        UpdateLabel();
         try
         {
-            ViewportStart = startUtc;
-            UpdateLabel();
             RefreshPlot();
         }
         catch
@@ -164,6 +256,8 @@ public partial class ChartViewModel : ObservableObject
         ApplyChrome(plot);
 
         var data = _samples.GetInRange(ViewportStart, ViewportEnd);
+        _viewportSamples = data;
+        _hoverIndex = -1;
         var xs = new List<double>(data.Count);
         var ys = new List<double>(data.Count);
         var failed = new List<bool>(data.Count);
@@ -217,7 +311,167 @@ public partial class ChartViewModel : ObservableObject
         plot.Axes.Rules.Clear();
         plot.Axes.Rules.Add(new ScottPlot.AxisRules.LockedVertical(plot.Axes.Left, 0, max));
 
+        EnsureHoverOverlays(plot, max);
         _plotControl.Refresh();
+    }
+
+    private void EnsureHoverOverlays(Plot plot, double yMax)
+    {
+        var hair = _isDarkTheme ? Color.FromHex("#D0D0D0") : Color.FromHex("#5C5C5C");
+
+        _hoverMarker = plot.Add.Marker(0, 0);
+        _hoverMarker.IsVisible = false;
+        _hoverMarker.Size = 14;
+        _hoverMarker.Shape = MarkerShape.OpenCircle;
+        _hoverMarker.Color = SeriesGreen;
+        _hoverMarker.LineWidth = 2;
+
+        _hoverLabel = plot.Add.Text(string.Empty, 0, 0);
+        _hoverLabel.IsVisible = false;
+        _hoverLabel.LabelFontColor = hair;
+        _hoverLabel.LabelBold = true;
+        _hoverLabel.LabelFontSize = 12;
+        _hoverLabel.LabelBackgroundColor = _isDarkTheme
+            ? Color.FromHex("#2C2C2C").WithAlpha(0.92)
+            : Color.FromHex("#FFFFFF").WithAlpha(0.92);
+        _hoverLabel.LabelBorderColor = hair;
+        _hoverLabel.LabelBorderWidth = 1;
+        _hoverLabel.LabelPadding = 4;
+        _hoverLabel.OffsetX = 10;
+        _hoverLabel.OffsetY = -10;
+        _hoverLabel.LabelAlignment = Alignment.LowerLeft;
+
+        _ = yMax;
+    }
+
+    private void OnPlotPointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        if (_plotControl is null || _viewportSamples.Count == 0)
+        {
+            return;
+        }
+
+        var pos = e.GetCurrentPoint(_plotControl).Position;
+        var scale = _plotControl.DisplayScale;
+        var mousePixel = new Pixel((float)(pos.X * scale), (float)(pos.Y * scale));
+
+        if (!TryFindNearestPoint(mousePixel, out var index, out var sample))
+        {
+            HideHover();
+            return;
+        }
+
+        if (index == _hoverIndex)
+        {
+            return;
+        }
+
+        _hoverIndex = index;
+        ShowHover(sample);
+    }
+
+    private void OnPlotPointerExited(object sender, PointerRoutedEventArgs e) => HideHover();
+
+    /// <summary>Nearest sample by screen distance (X+Y), not time-only.</summary>
+    private bool TryFindNearestPoint(Pixel mousePixel, out int index, out PingSample sample)
+    {
+        index = -1;
+        sample = null!;
+        if (_plotControl is null || _viewportSamples.Count == 0)
+        {
+            return false;
+        }
+
+        var plot = _plotControl.Plot;
+        var bestIndex = -1;
+        var bestDistSq = double.MaxValue;
+        var maxDistSq = HoverSnapPixels * HoverSnapPixels;
+
+        for (var i = 0; i < _viewportSamples.Count; i++)
+        {
+            var candidate = _viewportSamples[i];
+            var x = candidate.TimestampUtc.UtcDateTime.ToOADate();
+            var y = candidate.Success && candidate.RttMs is long rtt && rtt >= 0 ? rtt : 0;
+            var pixel = plot.GetPixel(new Coordinates(x, y));
+            var dx = pixel.X - mousePixel.X;
+            var dy = pixel.Y - mousePixel.Y;
+            var distSq = dx * dx + dy * dy;
+            if (distSq < bestDistSq)
+            {
+                bestDistSq = distSq;
+                bestIndex = i;
+            }
+        }
+
+        if (bestIndex < 0 || bestDistSq > maxDistSq)
+        {
+            return false;
+        }
+
+        index = bestIndex;
+        sample = _viewportSamples[bestIndex];
+        return true;
+    }
+
+    private void ShowHover(PingSample sample)
+    {
+        if (_plotControl is null || _hoverMarker is null || _hoverLabel is null)
+        {
+            return;
+        }
+
+        var x = sample.TimestampUtc.UtcDateTime.ToOADate();
+        var local = sample.TimestampUtc.ToLocalTime();
+        double y;
+        string valueText;
+        Color accent;
+
+        if (sample.Success && sample.RttMs is long rtt && rtt >= 0)
+        {
+            y = rtt;
+            valueText = $"{rtt} ms";
+            accent = SeriesGreen;
+        }
+        else
+        {
+            y = 0;
+            valueText = "timeout";
+            accent = OutageEdge;
+        }
+
+        var at = new Coordinates(x, y);
+        _hoverMarker.Location = at;
+        _hoverMarker.Color = accent;
+        _hoverMarker.IsVisible = true;
+
+        _hoverLabel.Location = at;
+        _hoverLabel.LabelText = $"{local:yyyy-MM-dd h:mm:ss tt}  ·  {valueText}";
+        _hoverLabel.LabelFontColor = accent;
+        _hoverLabel.LabelBorderColor = accent;
+        _hoverLabel.IsVisible = true;
+
+        _plotControl.Refresh();
+    }
+
+    private void HideHover()
+    {
+        if (_hoverIndex < 0)
+        {
+            return;
+        }
+
+        _hoverIndex = -1;
+        if (_hoverMarker is not null)
+        {
+            _hoverMarker.IsVisible = false;
+        }
+
+        if (_hoverLabel is not null)
+        {
+            _hoverLabel.IsVisible = false;
+        }
+
+        _plotControl?.Refresh();
     }
 
     private static void AddNoDataRegions(Plot plot, IReadOnlyList<double> xs)
@@ -247,20 +501,16 @@ public partial class ChartViewModel : ObservableObject
                 continue;
             }
 
+            // Grow a failure run only across tight gaps. A >12s hole is stop/start
+            // (no-data), not packet loss — split there instead of dropping long outages.
             var start = i;
-            while (i < failed.Count && failed[i])
+            i++;
+            while (i < failed.Count && failed[i] && xs[i] - xs[i - 1] <= NoDataGapDays)
             {
                 i++;
             }
 
             var end = i - 1;
-
-            // Don't paint red over a stop/start hole — only tight failure clusters.
-            if (xs[end] - xs[start] > NoDataGapDays)
-            {
-                continue;
-            }
-
             var x1 = xs[start] - HalfSampleDays;
             var x2 = xs[end] + HalfSampleDays;
             if (x2 <= x1)
@@ -364,11 +614,35 @@ public partial class ChartViewModel : ObservableObject
     {
         var localStart = ViewportStart.ToLocalTime();
         var localEnd = ViewportEnd.ToLocalTime();
-        ViewportLabel = $"{localStart:yyyy-MM-dd HH:mm:ss} → {localEnd:HH:mm:ss}";
+        ViewportStartLabel = localStart.ToString("yyyy-MM-dd h:mm:ss tt");
+        ViewportEndLabel = localEnd.ToString("yyyy-MM-dd h:mm:ss tt");
     }
 
     [RelayCommand]
     private void GoLive() => FollowLiveEdge();
+
+    /// <summary>Shift the window one full viewport earlier (pan left).</summary>
+    [RelayCommand]
+    private void PanLeft()
+    {
+        _followLive = false;
+        SetViewport(ViewportStart - ViewportWidth);
+    }
+
+    /// <summary>Shift the window one full viewport later (pan right), clamped to now.</summary>
+    [RelayCommand]
+    private void PanRight()
+    {
+        _followLive = false;
+        var next = ViewportStart + ViewportWidth;
+        var liveStart = DateTimeOffset.UtcNow - ViewportWidth;
+        if (next > liveStart)
+        {
+            next = liveStart;
+        }
+
+        SetViewport(next);
+    }
 
     [RelayCommand]
     private void SetZoom(string token)
@@ -384,6 +658,12 @@ public partial class ChartViewModel : ObservableObject
         SelectedZoom = token;
         var end = ViewportEnd;
         ViewportWidth = width;
+
+        if (_followLive)
+        {
+            SetViewport(DateTimeOffset.UtcNow - ViewportWidth);
+            return;
+        }
 
         // Keep the right edge anchored so zooming feels like a time-window change.
         SetViewport(end - width);

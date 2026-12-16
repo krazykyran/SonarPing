@@ -14,11 +14,55 @@ public sealed class PingService : IAsyncDisposable
     private CancellationTokenSource? _cts;
     private Task? _loop;
     private AppSettings _settings = new();
+    private int _simulatedLossRemaining;
+    private int _simulatedLatencyRemaining;
 
     public event EventHandler<PingSample>? SampleRecorded;
     public event EventHandler<PingEvent>? EventRecorded;
 
     public bool IsRunning { get; private set; }
+
+    /// <summary>How many upcoming pings will be logged as timeouts (ICMP still sent).</summary>
+    public int SimulatedLossRemaining
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _simulatedLossRemaining;
+            }
+        }
+    }
+
+    /// <summary>How many upcoming successful pings will be logged at 2× actual RTT.</summary>
+    public int SimulatedLatencyRemaining
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _simulatedLatencyRemaining;
+            }
+        }
+    }
+
+    /// <summary>Add <paramref name="count"/> more pings that send ICMP but record as timed out.</summary>
+    public void QueueSimulatedLoss(int count = 5)
+    {
+        lock (_gate)
+        {
+            _simulatedLossRemaining = Math.Max(0, _simulatedLossRemaining + count);
+        }
+    }
+
+    /// <summary>Add <paramref name="count"/> more pings that send ICMP but record RTT as 2×.</summary>
+    public void QueueSimulatedLatency(int count = 5)
+    {
+        lock (_gate)
+        {
+            _simulatedLatencyRemaining = Math.Max(0, _simulatedLatencyRemaining + count);
+        }
+    }
 
     public PingService(SampleRepository samples, EventRepository events, EventDetector detector)
     {
@@ -98,9 +142,22 @@ public sealed class PingService : IAsyncDisposable
     private async Task PingOnceAsync(CancellationToken cancellationToken)
     {
         AppSettings settings;
+        var simulateLoss = false;
+        var simulateLatency = false;
         lock (_gate)
         {
             settings = _settings;
+            // Loss wins when both are queued; latency is consumed on a later successful tick.
+            if (_simulatedLossRemaining > 0)
+            {
+                _simulatedLossRemaining--;
+                simulateLoss = true;
+            }
+            else if (_simulatedLatencyRemaining > 0)
+            {
+                _simulatedLatencyRemaining--;
+                simulateLatency = true;
+            }
         }
 
         var sample = new PingSample
@@ -109,6 +166,7 @@ public sealed class PingService : IAsyncDisposable
             Host = settings.Host
         };
 
+        string? replyAddress = null;
         try
         {
             using var ping = new Ping();
@@ -120,8 +178,8 @@ public sealed class PingService : IAsyncDisposable
             {
                 sample.Success = true;
                 sample.RttMs = reply.RoundtripTime;
-                var address = reply.Address?.ToString() ?? settings.Host;
-                sample.StatusText = $"Reply from {address}: time={reply.RoundtripTime}ms";
+                replyAddress = reply.Address?.ToString() ?? settings.Host;
+                sample.StatusText = $"Reply from {replyAddress}: time={reply.RoundtripTime}ms";
             }
             else
             {
@@ -139,6 +197,21 @@ public sealed class PingService : IAsyncDisposable
         {
             sample.Success = false;
             sample.StatusText = $"Ping failed: {ex.Message}";
+        }
+
+        // Still sent ICMP above; substitute the recorded outcome for UI/DB/chart.
+        if (simulateLoss)
+        {
+            sample.Success = false;
+            sample.RttMs = null;
+            sample.StatusText = "Request timed out. (simulated)";
+        }
+        else if (simulateLatency && sample.Success && sample.RttMs is long actualRtt)
+        {
+            var doubled = actualRtt * 2;
+            sample.RttMs = doubled;
+            sample.StatusText =
+                $"Reply from {replyAddress ?? settings.Host}: time={doubled}ms (simulated 2x)";
         }
 
         try

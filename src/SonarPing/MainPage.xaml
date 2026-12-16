@@ -9,6 +9,68 @@
     xmlns:scottPlot="using:ScottPlot.WinUI"
     mc:Ignorable="d">
 
+    <Page.Resources>
+        <!-- Plain buttons styled as a segmented control; selection is applied in code-behind. -->
+        <Style x:Key="ZoomSegmentButtonStyle" TargetType="Button">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="10,5" />
+            <Setter Property="Margin" Value="0" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="VerticalAlignment" Value="Stretch" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Grid>
+                            <Border
+                                x:Name="Root"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="{TemplateBinding CornerRadius}" />
+                            <Border
+                                x:Name="HoverOverlay"
+                                Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                CornerRadius="{TemplateBinding CornerRadius}"
+                                Opacity="0"
+                                IsHitTestVisible="False" />
+                            <ContentPresenter
+                                x:Name="ContentPresenter"
+                                Padding="{TemplateBinding Padding}"
+                                HorizontalContentAlignment="Center"
+                                VerticalContentAlignment="Center"
+                                Content="{TemplateBinding Content}"
+                                FontSize="{TemplateBinding FontSize}"
+                                Foreground="{TemplateBinding Foreground}" />
+                            <VisualStateManager.VisualStateGroups>
+                                <VisualStateGroup x:Name="CommonStates">
+                                    <VisualState x:Name="Normal" />
+                                    <VisualState x:Name="PointerOver">
+                                        <VisualState.Setters>
+                                            <Setter Target="HoverOverlay.Opacity" Value="0.55" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Pressed">
+                                        <VisualState.Setters>
+                                            <Setter Target="HoverOverlay.Opacity" Value="0.75" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Disabled">
+                                        <VisualState.Setters>
+                                            <Setter Target="ContentPresenter.Opacity" Value="0.4" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                </VisualStateGroup>
+                            </VisualStateManager.VisualStateGroups>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Page.Resources>
+
     <Grid Padding="20,12,20,16" RowSpacing="12">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
@@ -43,12 +105,12 @@
                 Grid.Column="3"
                 Command="{x:Bind ViewModel.SimulatePingLossCommand}"
                 Content="Simulate loss"
-                ToolTipService.ToolTip="Inject a timed-out ping (error stripe)" />
+                ToolTipService.ToolTip="Add 5 pings that still send ICMP, but log as timed out" />
             <Button
                 Grid.Column="4"
                 Command="{x:Bind ViewModel.SimulateHighLatencyCommand}"
                 Content="Simulate latency"
-                ToolTipService.ToolTip="Inject a high-latency ping (warning stripe)" />
+                ToolTipService.ToolTip="Add 5 pings that still send ICMP, but log RTT at 2×" />
             <Button
                 Grid.Column="5"
                 Command="{x:Bind ViewModel.ToggleCommand}"
@@ -63,48 +125,123 @@
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
 
-            <Grid ColumnSpacing="8">
+            <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
+
                 <TextBlock
                     VerticalAlignment="Center"
+                    HorizontalAlignment="Left"
                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                    Text="{x:Bind ViewModel.Chart.ViewportLabel, Mode=OneWay}" />
+                    Text="{x:Bind ViewModel.Chart.ViewportStartLabel, Mode=OneWay}" />
+
                 <StackPanel
                     Grid.Column="1"
                     Orientation="Horizontal"
-                    Spacing="4">
-                    <Button
-                        MinWidth="0"
-                        Padding="8,4"
-                        Command="{x:Bind ViewModel.Chart.SetZoomCommand}"
-                        CommandParameter="10m"
-                        Content="10m"
-                        FontSize="12"
-                        ToolTipService.ToolTip="10 minute window" />
-                    <Button
-                        MinWidth="0"
-                        Padding="8,4"
-                        Command="{x:Bind ViewModel.Chart.SetZoomCommand}"
-                        CommandParameter="1h"
-                        Content="1h"
-                        FontSize="12"
-                        ToolTipService.ToolTip="1 hour window" />
-                    <Button
-                        MinWidth="0"
-                        Padding="8,4"
-                        Command="{x:Bind ViewModel.Chart.SetZoomCommand}"
-                        CommandParameter="4h"
-                        Content="4h"
-                        FontSize="12"
-                        ToolTipService.ToolTip="4 hour window" />
-                    <Button
-                        Command="{x:Bind ViewModel.Chart.GoLiveCommand}"
-                        Content="Live"
-                        Style="{StaticResource AccentButtonStyle}" />
+                    Spacing="8"
+                    VerticalAlignment="Center"
+                    HorizontalAlignment="Center">
+                    <Border
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1"
+                        CornerRadius="4">
+                        <StackPanel Orientation="Horizontal" Spacing="0">
+                            <Button
+                                x:Name="Zoom10mButton"
+                                Style="{StaticResource ZoomSegmentButtonStyle}"
+                                CornerRadius="3,0,0,3"
+                                Click="ZoomSegment_Click"
+                                Tag="10m"
+                                Content="10m"
+                                ToolTipService.ToolTip="10 minute window" />
+                            <Rectangle
+                                Width="1"
+                                VerticalAlignment="Stretch"
+                                Fill="{ThemeResource CardStrokeColorDefaultBrush}" />
+                            <Button
+                                x:Name="Zoom1hButton"
+                                Style="{StaticResource ZoomSegmentButtonStyle}"
+                                CornerRadius="0"
+                                Click="ZoomSegment_Click"
+                                Tag="1h"
+                                Content="1h"
+                                ToolTipService.ToolTip="1 hour window" />
+                            <Rectangle
+                                Width="1"
+                                VerticalAlignment="Stretch"
+                                Fill="{ThemeResource CardStrokeColorDefaultBrush}" />
+                            <Button
+                                x:Name="Zoom4hButton"
+                                Style="{StaticResource ZoomSegmentButtonStyle}"
+                                CornerRadius="0,3,3,0"
+                                Click="ZoomSegment_Click"
+                                Tag="4h"
+                                Content="4h"
+                                ToolTipService.ToolTip="4 hour window" />
+                        </StackPanel>
+                    </Border>
+                    <Border
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1"
+                        CornerRadius="4">
+                        <StackPanel Orientation="Horizontal" Spacing="0">
+                            <Button
+                                Style="{StaticResource ZoomSegmentButtonStyle}"
+                                CornerRadius="3,0,0,3"
+                                MinWidth="36"
+                                Command="{x:Bind ViewModel.Chart.PanLeftCommand}"
+                                ToolTipService.ToolTip="Pan left one window">
+                                <FontIcon
+                                    FontFamily="{ThemeResource SymbolThemeFontFamily}"
+                                    FontSize="14"
+                                    Glyph="&#xE76B;" />
+                            </Button>
+                            <Rectangle
+                                Width="1"
+                                VerticalAlignment="Stretch"
+                                Fill="{ThemeResource CardStrokeColorDefaultBrush}" />
+                            <Button
+                                Style="{StaticResource ZoomSegmentButtonStyle}"
+                                CornerRadius="0"
+                                MinWidth="36"
+                                Command="{x:Bind ViewModel.Chart.PanRightCommand}"
+                                ToolTipService.ToolTip="Pan right one window">
+                                <FontIcon
+                                    FontFamily="{ThemeResource SymbolThemeFontFamily}"
+                                    FontSize="14"
+                                    Glyph="&#xE76C;" />
+                            </Button>
+                            <Rectangle
+                                Width="1"
+                                VerticalAlignment="Stretch"
+                                Fill="{ThemeResource CardStrokeColorDefaultBrush}" />
+                            <Button
+                                Style="{StaticResource ZoomSegmentButtonStyle}"
+                                CornerRadius="0,3,3,0"
+                                MinWidth="36"
+                                Background="{ThemeResource AccentFillColorDefaultBrush}"
+                                Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
+                                Command="{x:Bind ViewModel.Chart.GoLiveCommand}"
+                                ToolTipService.ToolTip="Jump to live — latest data on the right">
+                                <FontIcon
+                                    FontFamily="{ThemeResource SymbolThemeFontFamily}"
+                                    FontSize="14"
+                                    Glyph="&#xEBE7;"
+                                    Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
+                            </Button>
+                        </StackPanel>
+                    </Border>
                 </StackPanel>
+
+                <TextBlock
+                    Grid.Column="2"
+                    VerticalAlignment="Center"
+                    HorizontalAlignment="Right"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Text="{x:Bind ViewModel.Chart.ViewportEndLabel, Mode=OneWay}" />
             </Grid>
 
             <Border

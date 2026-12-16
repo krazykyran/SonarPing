@@ -71,6 +71,23 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
                 sample.StatusText,
                 sample.TimestampUtc);
             Chart.OnSample(sample);
+
+            var lossLeft = _pingService.SimulatedLossRemaining;
+            var latencyLeft = _pingService.SimulatedLatencyRemaining;
+            if (lossLeft > 0)
+            {
+                StatusText = $"Simulating loss — {lossLeft} ping(s) left";
+            }
+            else if (latencyLeft > 0)
+            {
+                StatusText = $"Simulating latency 2× — {latencyLeft} ping(s) left";
+            }
+            else if (sample.StatusText.Contains("(simulated", StringComparison.Ordinal)
+                     && IsRunning)
+            {
+                var settings = _settingsRepo.Load();
+                StatusText = $"Pinging {Host} every {settings.IntervalSeconds}s";
+            }
         });
     }
 
@@ -140,35 +157,15 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
     [RelayCommand]
     private void SimulatePingLoss()
     {
-        var sample = new PingSample
-        {
-            TimestampUtc = DateTimeOffset.UtcNow,
-            Host = string.IsNullOrWhiteSpace(Host) ? "8.8.8.8" : Host.Trim(),
-            Success = false,
-            StatusText = "Request timed out. (simulated)"
-        };
-        _samples.Insert(sample);
-        DiagnosticsSink.Add(DiagnosticSeverity.Error, sample.StatusText, sample.TimestampUtc);
-        Chart.OnSample(sample);
+        _pingService.QueueSimulatedLoss(5);
+        StatusText = $"Next {_pingService.SimulatedLossRemaining} pings will record as loss";
     }
 
     [RelayCommand]
     private void SimulateHighLatency()
     {
-        var sample = new PingSample
-        {
-            TimestampUtc = DateTimeOffset.UtcNow,
-            Host = string.IsNullOrWhiteSpace(Host) ? "8.8.8.8" : Host.Trim(),
-            Success = true,
-            RttMs = 900,
-            StatusText = "Reply from simulated: time=900ms"
-        };
-        _samples.Insert(sample);
-        DiagnosticsSink.Add(
-            DiagnosticSeverity.Warning,
-            "High latency 900ms (simulated)",
-            sample.TimestampUtc);
-        Chart.OnSample(sample);
+        _pingService.QueueSimulatedLatency(5);
+        StatusText = $"Next {_pingService.SimulatedLatencyRemaining} pings will record at 2× RTT";
     }
 
     private static DiagnosticEntry FromSample(PingSample sample) => new()
