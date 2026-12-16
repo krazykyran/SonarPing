@@ -67,14 +67,21 @@ public sealed class TrayService : IDisposable
 
         try
         {
+            if (_window.AppWindow.Presenter is OverlappedPresenter presenter)
+            {
+                if (presenter.State == OverlappedPresenterState.Minimized)
+                {
+                    presenter.Restore();
+                }
+            }
+
             _window.AppWindow.Show();
             _window.Activate();
 
-            if (_window.AppWindow.Presenter is OverlappedPresenter presenter
-                && presenter.State == OverlappedPresenterState.Minimized)
-            {
-                presenter.Restore();
-            }
+            // Ensure the HWND is actually visible (AppWindow.Hide edge cases).
+            var hwnd = WindowNative.GetWindowHandle(_window);
+            ShowWindowApi(hwnd, 9 /*SW_RESTORE*/);
+            SetForegroundWindow(hwnd);
 
             if (_lastAlertUtc is DateTimeOffset ts)
             {
@@ -158,32 +165,17 @@ public sealed class TrayService : IDisposable
         if (msg == Win32TrayIcon.WmTrayCallback)
         {
             var mouseMsg = (int)lParam;
-            if (mouseMsg is Win32TrayIcon.WmLButtonDblClk or Win32TrayIcon.WmBalloonUserClick)
+            // WinUI often never sees WM_COMMAND from TrackPopupMenu — handle clicks here,
+            // and use TPM_RETURNCMD for the context menu so the choice is returned inline.
+            if (mouseMsg is Win32TrayIcon.WmLButtonUp
+                or Win32TrayIcon.WmLButtonDblClk
+                or Win32TrayIcon.WmBalloonUserClick)
             {
                 InvokeOnUi(ShowWindow);
             }
             else if (mouseMsg == Win32TrayIcon.WmRButtonUp)
             {
                 InvokeOnUi(ShowContextMenu);
-            }
-
-            return nint.Zero;
-        }
-
-        if (msg == Win32TrayIcon.WmCommand)
-        {
-            var id = (int)wParam & 0xFFFF;
-            switch (id)
-            {
-                case IdOpen:
-                    InvokeOnUi(ShowWindow);
-                    break;
-                case IdToggle:
-                    InvokeOnUi(ToggleMonitoring);
-                    break;
-                case IdExit:
-                    InvokeOnUi(RequestExit);
-                    break;
             }
 
             return nint.Zero;
@@ -210,8 +202,31 @@ public sealed class TrayService : IDisposable
 
             GetCursorPos(out var pt);
             SetForegroundWindow(hwnd);
-            TrackPopupMenu(menu, 0x0100 /*TPM_RIGHTBUTTON*/, pt.X, pt.Y, 0, hwnd, nint.Zero);
+            // TPM_RETURNCMD | TPM_RIGHTBUTTON — return the id instead of posting WM_COMMAND.
+            var cmd = (int)TrackPopupMenu(
+                menu,
+                0x0102,
+                pt.X,
+                pt.Y,
+                0,
+                hwnd,
+                nint.Zero);
+            // Classic tray quirk so the menu dismisses cleanly.
+            PostMessage(hwnd, 0 /*WM_NULL*/, nint.Zero, nint.Zero);
             DestroyMenu(menu);
+
+            switch (cmd)
+            {
+                case IdOpen:
+                    ShowWindow();
+                    break;
+                case IdToggle:
+                    ToggleMonitoring();
+                    break;
+                case IdExit:
+                    RequestExit();
+                    break;
+            }
         }
         catch (Exception ex)
         {
@@ -362,7 +377,13 @@ public sealed class TrayService : IDisposable
     private static extern bool DestroyMenu(nint hMenu);
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
-    private static extern bool TrackPopupMenu(nint hMenu, uint uFlags, int x, int y, int nReserved, nint hWnd, nint prcRect);
+    private static extern nint TrackPopupMenu(nint hMenu, uint uFlags, int x, int y, int nReserved, nint hWnd, nint prcRect);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool PostMessage(nint hWnd, uint msg, nint wParam, nint lParam);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "ShowWindow")]
+    private static extern bool ShowWindowApi(nint hWnd, int nCmdShow);
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern bool GetCursorPos(out Point pt);

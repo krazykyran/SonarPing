@@ -7,7 +7,7 @@ namespace SonarPing.Services;
 internal sealed class Win32TrayIcon : IDisposable
 {
     public const int WmTrayCallback = 0x8001; // WM_APP + 1
-    public const int WmCommand = 0x0111;
+    public const int WmLButtonUp = 0x0202;
     public const int WmLButtonDblClk = 0x0203;
     public const int WmRButtonUp = 0x0205;
     public const int WmBalloonUserClick = 0x0405; // NIN_BALLOONUSERCLICK
