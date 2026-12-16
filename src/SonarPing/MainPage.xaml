@@ -1,0 +1,379 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<Page
+    x:Class="SonarPing.MainPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:lvc="using:LiveChartsCore.SkiaSharpView.WinUI"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    xmlns:models="using:SonarPing.Models"
+    mc:Ignorable="d">
+
+    <Grid Padding="20,12,20,16" RowSpacing="12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="2*" />
+            <RowDefinition Height="*" MinHeight="160" />
+        </Grid.RowDefinitions>
+
+        <!-- Host / Start -->
+        <Grid ColumnSpacing="12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <TextBlock
+                VerticalAlignment="Center"
+                Style="{StaticResource SubtitleTextBlockStyle}"
+                Text="Host" />
+            <TextBox
+                Grid.Column="1"
+                PlaceholderText="hostname or IP"
+                Text="{x:Bind ViewModel.Host, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+            <Button
+                Grid.Column="2"
+                Command="{x:Bind ViewModel.SaveHostCommand}"
+                Content="Save" />
+            <Button
+                Grid.Column="3"
+                Command="{x:Bind ViewModel.SimulatePingLossCommand}"
+                Content="Simulate loss"
+                ToolTipService.ToolTip="Inject a timed-out ping (error stripe)" />
+            <Button
+                Grid.Column="4"
+                Command="{x:Bind ViewModel.SimulateHighLatencyCommand}"
+                Content="Simulate latency"
+                ToolTipService.ToolTip="Inject a high-latency ping (warning stripe)" />
+            <Button
+                Grid.Column="5"
+                Command="{x:Bind ViewModel.ToggleCommand}"
+                Content="{x:Bind StartStopLabel, Mode=OneWay}"
+                Style="{StaticResource AccentButtonStyle}" />
+        </Grid>
+
+        <!-- Chart -->
+        <Grid Grid.Row="1" RowSpacing="8">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <Grid ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock
+                    VerticalAlignment="Center"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Text="{x:Bind ViewModel.Chart.ViewportLabel, Mode=OneWay}" />
+                <Button
+                    Grid.Column="1"
+                    Command="{x:Bind ViewModel.Chart.GoLiveCommand}"
+                    Content="Live"
+                    Style="{StaticResource AccentButtonStyle}" />
+            </Grid>
+
+            <lvc:CartesianChart
+                x:Name="RttChart"
+                Grid.Row="1"
+                Series="{x:Bind ViewModel.Chart.Series}"
+                XAxes="{x:Bind ViewModel.Chart.XAxes}"
+                YAxes="{x:Bind ViewModel.Chart.YAxes}"
+                TooltipPosition="Hidden"
+                ZoomMode="None" />
+
+            <!-- Navigation chrome -->
+            <StackPanel Grid.Row="2" Spacing="8">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <TextBlock
+                        VerticalAlignment="Center"
+                        FontWeight="SemiBold"
+                        Text="Events" />
+                    <Button
+                        Command="{x:Bind ViewModel.Chart.JumpEventCommand}"
+                        CommandParameter="Critical:prev"
+                        Content="◀ Critical" />
+                    <Button
+                        Command="{x:Bind ViewModel.Chart.JumpEventCommand}"
+                        CommandParameter="Critical:next"
+                        Content="Critical ▶" />
+                    <Button
+                        Command="{x:Bind ViewModel.Chart.JumpEventCommand}"
+                        CommandParameter="Warning:prev"
+                        Content="◀ Warning" />
+                    <Button
+                        Command="{x:Bind ViewModel.Chart.JumpEventCommand}"
+                        CommandParameter="Warning:next"
+                        Content="Warning ▶" />
+                </StackPanel>
+
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <TextBlock
+                        VerticalAlignment="Center"
+                        FontWeight="SemiBold"
+                        Text="Warp" />
+                    <Button
+                        Command="{x:Bind ViewModel.Chart.WarpCommand}"
+                        CommandParameter="-10m"
+                        Content="-10m" />
+                    <Button
+                        Command="{x:Bind ViewModel.Chart.WarpCommand}"
+                        CommandParameter="-30m"
+                        Content="-30m" />
+                    <Button
+                        Command="{x:Bind ViewModel.Chart.WarpCommand}"
+                        CommandParameter="-1h"
+                        Content="-1h" />
+                    <Button
+                        Command="{x:Bind ViewModel.Chart.WarpCommand}"
+                        CommandParameter="-24h"
+                        Content="-24h" />
+                    <Button
+                        Command="{x:Bind ViewModel.Chart.WarpCommand}"
+                        CommandParameter="+10m"
+                        Content="+10m" />
+                    <Button
+                        Command="{x:Bind ViewModel.Chart.WarpCommand}"
+                        CommandParameter="+30m"
+                        Content="+30m" />
+                    <Button
+                        Command="{x:Bind ViewModel.Chart.WarpCommand}"
+                        CommandParameter="+1h"
+                        Content="+1h" />
+                    <Button
+                        Command="{x:Bind ViewModel.Chart.WarpCommand}"
+                        CommandParameter="+24h"
+                        Content="+24h" />
+                </StackPanel>
+
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <TextBlock
+                        VerticalAlignment="Center"
+                        FontWeight="SemiBold"
+                        Text="Go to" />
+                    <CalendarDatePicker
+                        x:Name="WarpDatePicker"
+                        DateChanged="WarpDatePicker_DateChanged"
+                        PlaceholderText="Date" />
+                    <TimePicker
+                        x:Name="WarpTimePicker"
+                        ClockIdentifier="24HourClock"
+                        SelectedTime="{x:Bind ViewModel.Chart.WarpTime, Mode=TwoWay}" />
+                    <Button
+                        Command="{x:Bind ViewModel.Chart.WarpToPickerCommand}"
+                        Content="Jump" />
+                </StackPanel>
+            </StackPanel>
+        </Grid>
+
+        <!-- Diagnostics log pane -->
+        <Border
+            Grid.Row="2"
+            Background="{ThemeResource LayerFillColorDefaultBrush}"
+            BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+            BorderThickness="1"
+            CornerRadius="4">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <Grid
+                    Padding="12,5,8,5"
+                    BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+                    BorderThickness="0,0,0,1">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel
+                        Grid.Column="0"
+                        Orientation="Horizontal"
+                        Spacing="8"
+                        VerticalAlignment="Center">
+                        <TextBlock
+                            Margin="0,0,6,0"
+                            VerticalAlignment="Center"
+                            FontSize="12"
+                            FontWeight="SemiBold"
+                            CharacterSpacing="40"
+                            Text="DIAGNOSTICS" />
+
+                        <ToggleButton
+                            MinHeight="26"
+                            Padding="8,3"
+                            IsChecked="{x:Bind ViewModel.Diagnostics.ShowErrorDiagnostics, Mode=TwoWay}">
+                            <StackPanel Orientation="Horizontal" Spacing="5">
+                                <FontIcon
+                                    FontSize="12"
+                                    Foreground="#FFE84A4A"
+                                    Glyph="&#xEA39;" />
+                                <TextBlock FontSize="12">
+                                    <Run Text="Errors (" /><Run Text="{x:Bind ViewModel.Diagnostics.ErrorCount, Mode=OneWay}" /><Run Text=")" />
+                                </TextBlock>
+                            </StackPanel>
+                        </ToggleButton>
+
+                        <ToggleButton
+                            MinHeight="26"
+                            Padding="8,3"
+                            IsChecked="{x:Bind ViewModel.Diagnostics.ShowWarningDiagnostics, Mode=TwoWay}">
+                            <StackPanel Orientation="Horizontal" Spacing="5">
+                                <FontIcon
+                                    FontSize="12"
+                                    Foreground="#FFE09F24"
+                                    Glyph="&#xE7BA;" />
+                                <TextBlock FontSize="12">
+                                    <Run Text="Warnings (" /><Run Text="{x:Bind ViewModel.Diagnostics.WarningCount, Mode=OneWay}" /><Run Text=")" />
+                                </TextBlock>
+                            </StackPanel>
+                        </ToggleButton>
+
+                        <ToggleButton
+                            MinHeight="26"
+                            Padding="8,3"
+                            IsChecked="{x:Bind ViewModel.Diagnostics.ShowInfoDiagnostics, Mode=TwoWay}">
+                            <StackPanel Orientation="Horizontal" Spacing="5">
+                                <FontIcon
+                                    FontSize="12"
+                                    Foreground="#FF3A96DD"
+                                    Glyph="&#xE946;" />
+                                <TextBlock FontSize="12">
+                                    <Run Text="Info (" /><Run Text="{x:Bind ViewModel.Diagnostics.InfoCount, Mode=OneWay}" /><Run Text=")" />
+                                </TextBlock>
+                            </StackPanel>
+                        </ToggleButton>
+                    </StackPanel>
+
+                    <StackPanel
+                        Grid.Column="2"
+                        Orientation="Horizontal"
+                        Spacing="6"
+                        VerticalAlignment="Center">
+                        <TextBox
+                            Width="180"
+                            Height="28"
+                            FontSize="12"
+                            PlaceholderText="Filter diagnostics..."
+                            Text="{x:Bind ViewModel.Diagnostics.DiagnosticSearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                        <ToggleButton
+                            MinHeight="26"
+                            Padding="8,3"
+                            IsChecked="{x:Bind ViewModel.Diagnostics.IsPaused, Mode=TwoWay}"
+                            ToolTipService.ToolTip="Pause auto-scroll while reading">
+                            <StackPanel Orientation="Horizontal" Spacing="5">
+                                <FontIcon FontSize="12" Glyph="&#xE769;" />
+                                <TextBlock
+                                    FontSize="12"
+                                    Text="{x:Bind ViewModel.Diagnostics.PauseLabel, Mode=OneWay}" />
+                            </StackPanel>
+                        </ToggleButton>
+                        <Button
+                            Padding="8,4"
+                            Command="{x:Bind ViewModel.Diagnostics.CopySelectedCommand}"
+                            ToolTipService.ToolTip="Copy selected line">
+                            <StackPanel Orientation="Horizontal" Spacing="5">
+                                <FontIcon FontSize="12" Glyph="&#xE8C8;" />
+                                <TextBlock FontSize="12" Text="Copy" />
+                            </StackPanel>
+                        </Button>
+                        <Button
+                            Padding="8,4"
+                            Command="{x:Bind ViewModel.Diagnostics.CopyAllCommand}"
+                            ToolTipService.ToolTip="Copy all visible diagnostics">
+                            <StackPanel Orientation="Horizontal" Spacing="5">
+                                <FontIcon FontSize="12" Glyph="&#xE8A5;" />
+                                <TextBlock FontSize="12" Text="Copy all" />
+                            </StackPanel>
+                        </Button>
+                        <Button
+                            Padding="8,4"
+                            Command="{x:Bind ViewModel.Diagnostics.ClearCommand}"
+                            ToolTipService.ToolTip="Clear Diagnostics">
+                            <StackPanel Orientation="Horizontal" Spacing="5">
+                                <FontIcon FontSize="12" Glyph="&#xE74D;" />
+                                <TextBlock FontSize="12" Text="Clear" />
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+                </Grid>
+
+                <ListView
+                    x:Name="LogList"
+                    Grid.Row="1"
+                    Padding="4,2"
+                    IsItemClickEnabled="True"
+                    ItemClick="OnDiagnosticItemClick"
+                    ItemsSource="{x:Bind ViewModel.Diagnostics.FilteredDiagnostics, Mode=OneWay}"
+                    SelectionMode="Single">
+                    <!-- KeepLastItemInView: append scrolls content up smoothly instead of ScrollIntoView flash -->
+                    <ListView.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <ItemsStackPanel
+                                x:Name="LogItemsPanel"
+                                ItemsUpdatingScrollMode="KeepLastItemInView" />
+                        </ItemsPanelTemplate>
+                    </ListView.ItemsPanel>
+                    <ListView.ItemContainerStyle>
+                        <Style TargetType="ListViewItem">
+                            <Setter Property="MinHeight" Value="0" />
+                            <Setter Property="MinWidth" Value="0" />
+                            <Setter Property="Padding" Value="0" />
+                            <Setter Property="Margin" Value="0" />
+                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                            <Setter Property="VerticalContentAlignment" Value="Stretch" />
+                        </Style>
+                    </ListView.ItemContainerStyle>
+                    <ListView.ItemTemplate>
+                        <DataTemplate x:DataType="models:DiagnosticEntry">
+                            <Grid
+                                Padding="8,1"
+                                MinHeight="22"
+                                Background="{x:Bind RowBackgroundBrush}"
+                                ColumnSpacing="10"
+                                ToolTipService.ToolTip="Click Error/Warning to jump chart to this time">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="78" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+
+                                <FontIcon
+                                    Grid.Column="0"
+                                    VerticalAlignment="Center"
+                                    FontSize="13"
+                                    Foreground="{x:Bind SeverityBrush}"
+                                    Glyph="{x:Bind IconGlyph}" />
+
+                                <TextBlock
+                                    Grid.Column="1"
+                                    VerticalAlignment="Center"
+                                    FontFamily="Cascadia Mono, Consolas"
+                                    FontSize="11"
+                                    Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                    Text="{x:Bind TimeText}" />
+
+                                <TextBlock
+                                    Grid.Column="2"
+                                    VerticalAlignment="Center"
+                                    FontSize="12"
+                                    Text="{x:Bind Message}"
+                                    TextTrimming="CharacterEllipsis" />
+                            </Grid>
+                        </DataTemplate>
+                    </ListView.ItemTemplate>
+                </ListView>
+            </Grid>
+        </Border>
+    </Grid>
+</Page>

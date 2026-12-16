@@ -1,0 +1,23 @@
+namespace SonarPing.Models;
+
+public enum EventSeverity
+{
+    Warning,
+    Critical
+}
+
+public enum EventKind
+{
+    HighLatency,
+    Outage
+}
+
+public sealed class PingEvent
+{
+    public long Id { get; set; }
+    public DateTimeOffset TimestampUtc { get; set; }
+    public EventSeverity Severity { get; set; }
+    public EventKind Kind { get; set; }
+    public string Message { get; set; } = string.Empty;
+    public long? SampleId { get; set; }
+}

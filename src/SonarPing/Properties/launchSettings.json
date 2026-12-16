@@ -1,0 +1,10 @@
+{
+  "profiles": {
+    "SonarPing (Package)": {
+      "commandName": "MsixPackage"
+    },
+    "SonarPing (Unpackaged)": {
+      "commandName": "Project"
+    }
+  }
+}
