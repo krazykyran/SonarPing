@@ -5,18 +5,14 @@ namespace SonarPing.Services;
 public sealed class EventDetector
 {
     private readonly object _gate = new();
-    private readonly Queue<long> _recentSuccessfulRtts = new();
     private bool _inOutage;
 
-    public int RollingWindow { get; private set; } = 20;
-    public double WarningMultiplier { get; private set; } = 2.0;
-    public int MinSamplesForWarning { get; set; } = 5;
+    public int WarningThresholdMs { get; private set; } = 200;
 
     public void Reset()
     {
         lock (_gate)
         {
-            _recentSuccessfulRtts.Clear();
             _inOutage = false;
         }
     }
@@ -25,8 +21,7 @@ public sealed class EventDetector
     {
         lock (_gate)
         {
-            RollingWindow = settings.RollingWindow;
-            WarningMultiplier = settings.WarningMultiplier;
+            WarningThresholdMs = Math.Max(1, settings.WarningThresholdMs);
         }
     }
 
@@ -59,11 +54,6 @@ public sealed class EventDetector
             if (_inOutage)
             {
                 _inOutage = false;
-                if (sample.RttMs is long recoveredRtt)
-                {
-                    RememberRtt(recoveredRtt);
-                }
-
                 var rttText = sample.RttMs is long rtt ? $"{rtt}ms" : "ok";
                 return new PingEvent
                 {
@@ -80,31 +70,13 @@ public sealed class EventDetector
                 return null;
             }
 
-            var warning = MaybeWarning(sample, rttMs);
-            RememberRtt(rttMs);
-            return warning;
-        }
-    }
-
-    private void RememberRtt(long rtt)
-    {
-        _recentSuccessfulRtts.Enqueue(rtt);
-        while (_recentSuccessfulRtts.Count > RollingWindow)
-        {
-            _recentSuccessfulRtts.Dequeue();
+            return MaybeWarning(sample, rttMs);
         }
     }
 
     private PingEvent? MaybeWarning(PingSample sample, long rtt)
     {
-        if (_recentSuccessfulRtts.Count < MinSamplesForWarning)
-        {
-            return null;
-        }
-
-        var mean = _recentSuccessfulRtts.Average();
-        var threshold = mean * WarningMultiplier;
-        if (rtt <= threshold)
+        if (rtt <= WarningThresholdMs)
         {
             return null;
         }
@@ -114,7 +86,7 @@ public sealed class EventDetector
             TimestampUtc = sample.TimestampUtc,
             Severity = EventSeverity.Warning,
             Kind = EventKind.HighLatency,
-            Message = $"High latency {rtt}ms (avg {mean:F0}ms, threshold {threshold:F0}ms)",
+            Message = $"High latency {rtt}ms (threshold {WarningThresholdMs}ms)",
             SampleId = sample.Id
         };
     }

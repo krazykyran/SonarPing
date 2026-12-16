@@ -32,7 +32,7 @@ public sealed class AppServices : IAsyncDisposable
         Events = new EventRepository(Db);
         Detector = new EventDetector();
         Ping = new PingService(Samples, Events, Detector);
-        Export = new ExportService(Samples, Events);
+        Export = new ExportService(Samples);
         Notifications = new NotificationService(Settings);
         Tray = new TrayService(Settings, Notifications);
         Chart = new ChartViewModel(Samples, Events);

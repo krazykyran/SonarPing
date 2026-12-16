@@ -31,11 +31,8 @@ public sealed class SettingsRepository
                     case "TimeoutMs" when int.TryParse(value, out var timeout):
                         settings.TimeoutMs = timeout;
                         break;
-                    case "WarningMultiplier" when double.TryParse(value, out var multiplier):
-                        settings.WarningMultiplier = multiplier;
-                        break;
-                    case "RollingWindow" when int.TryParse(value, out var window):
-                        settings.RollingWindow = window;
+                    case "WarningThresholdMs" when int.TryParse(value, out var warningThresholdMs):
+                        settings.WarningThresholdMs = warningThresholdMs;
                         break;
                     case "MinimizeToTray" when bool.TryParse(value, out var minimizeToTray):
                         settings.MinimizeToTray = minimizeToTray;
@@ -64,13 +61,23 @@ public sealed class SettingsRepository
         Upsert("Host", settings.Host);
         Upsert("IntervalSeconds", settings.IntervalSeconds.ToString());
         Upsert("TimeoutMs", settings.TimeoutMs.ToString());
-        Upsert("WarningMultiplier", settings.WarningMultiplier.ToString(System.Globalization.CultureInfo.InvariantCulture));
-        Upsert("RollingWindow", settings.RollingWindow.ToString());
+        Upsert("WarningThresholdMs", settings.WarningThresholdMs.ToString());
         Upsert("MinimizeToTray", settings.MinimizeToTray.ToString());
         Upsert("CloseToTray", settings.CloseToTray.ToString());
         Upsert("NotifyOnOutage", settings.NotifyOnOutage.ToString());
         Upsert("NotifyOnRecovery", settings.NotifyOnRecovery.ToString());
         Upsert("ShownCloseToTrayTip", settings.ShownCloseToTrayTip.ToString());
+        DeleteLegacyKeys();
+    }
+
+    private void DeleteLegacyKeys()
+    {
+        _db.Run(connection =>
+        {
+            using var cmd = connection.CreateCommand();
+            cmd.CommandText = "DELETE FROM settings WHERE key IN ('WarningMultiplier', 'RollingWindow');";
+            cmd.ExecuteNonQuery();
+        });
     }
 
     private void Upsert(string key, string value)

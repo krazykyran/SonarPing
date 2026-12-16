@@ -7,7 +7,7 @@ WinUI 3 desktop app that pings a single host every 5 seconds, stores results in 
 - Auto-starts monitoring on launch (saved host from settings)
 - Fluent ScottPlot chart with **10m / 1h / 4h** windows, Live follow, and horizontal pan
 - Outage bands (failed/timed-out pings) and grey no-data gaps (monitoring stopped)
-- High-latency warnings when RTT exceeds **2×** the rolling mean
+- High-latency warnings when RTT exceeds the configured threshold (default **200 ms**)
 - Diagnostics pane with severity filters, search, pause, and clear
 - Dev helpers: queue simulated packet loss or 2× latency on upcoming real ICMP pings
 - System tray (minimize / close to tray), outage & recovery toasts, viewport export (JSON / CSV)

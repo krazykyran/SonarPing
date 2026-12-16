@@ -266,7 +266,7 @@
                         Padding="10,5"
                         Command="{x:Bind ViewModel.ExportViewportCommand}"
                         Content="Export…"
-                        ToolTipService.ToolTip="Export samples and events for the current viewport (JSON or CSV)" />
+                        ToolTipService.ToolTip="Export samples for the current viewport (JSON or CSV)" />
                 </StackPanel>
 
                 <TextBlock

@@ -300,7 +300,7 @@ public partial class ChartViewModel : ObservableObject
             marker.LinePattern = LinePattern.DenselyDashed;
         }
 
-        plot.Axes.Bottom.TickGenerator = new ScottPlot.TickGenerators.DateTimeAutomatic();
+        plot.Axes.Bottom.TickGenerator = new LocalTimeFromUtcTickGenerator();
         plot.Axes.SetLimitsX(ViewportStart.UtcDateTime.ToOADate(), ViewportEnd.UtcDateTime.ToOADate());
 
         var finite = ys.Where(v => !double.IsNaN(v)).ToArray();
@@ -667,5 +667,72 @@ public partial class ChartViewModel : ObservableObject
 
         // Keep the right edge anchored so zooming feels like a time-window change.
         SetViewport(end - width);
+    }
+
+    /// <summary>
+    /// Keeps plot X-coordinates in UTC OADates while placing and formatting bottom-axis ticks in local time.
+    /// Delegating to <see cref="ScottPlot.TickGenerators.DateTimeAutomatic"/> in local space keeps tick
+    /// boundaries aligned to local clock marks (including half-hour timezones like UTC+10:30) and preserves
+    /// ScottPlot's adaptive time/date formatting.
+    /// </summary>
+    private sealed class LocalTimeFromUtcTickGenerator : ITickGenerator
+    {
+        private const double MinOaDate = -657434.0;
+        private const double MaxOaDate = 2958465.0;
+
+        private readonly ScottPlot.TickGenerators.DateTimeAutomatic _inner = new();
+
+        public Tick[] Ticks { get; private set; } = Array.Empty<Tick>();
+
+        public int MaxTickCount
+        {
+            get => _inner.MaxTickCount;
+            set => _inner.MaxTickCount = value;
+        }
+
+        public void Regenerate(
+            CoordinateRange range,
+            Edge edge,
+            PixelLength axisLength,
+            Paint paint,
+            LabelStyle labelStyle)
+        {
+            if (double.IsNaN(range.Min) || double.IsNaN(range.Max)
+                || range.Min <= MinOaDate || range.Max >= MaxOaDate
+                || range.Max <= range.Min)
+            {
+                Ticks = Array.Empty<Tick>();
+                return;
+            }
+
+            var minUtc = DateTime.SpecifyKind(DateTime.FromOADate(range.Min), DateTimeKind.Utc);
+            var maxUtc = DateTime.SpecifyKind(DateTime.FromOADate(range.Max), DateTimeKind.Utc);
+            var minLocal = minUtc.ToLocalTime();
+            var maxLocal = maxUtc.ToLocalTime();
+
+            // Across a DST fall-back fold on a short window, local endpoints can invert;
+            // fall back to a constant offset from range start so tick spacing stays valid.
+            var useFixedOffset = maxLocal <= minLocal;
+            var fixedOffset = useFixedOffset ? TimeZoneInfo.Local.GetUtcOffset(minUtc) : TimeSpan.Zero;
+            var localRange = useFixedOffset
+                ? new CoordinateRange((minUtc + fixedOffset).ToOADate(), (maxUtc + fixedOffset).ToOADate())
+                : new CoordinateRange(minLocal.ToOADate(), maxLocal.ToOADate());
+
+            _inner.Regenerate(localRange, edge, axisLength, paint, labelStyle);
+
+            var innerTicks = _inner.Ticks;
+            var mapped = new Tick[innerTicks.Length];
+            for (var i = 0; i < innerTicks.Length; i++)
+            {
+                var t = innerTicks[i];
+                var localDt = DateTime.FromOADate(t.Position);
+                var utcPos = useFixedOffset
+                    ? (localDt - fixedOffset).ToOADate()
+                    : DateTime.SpecifyKind(localDt, DateTimeKind.Local).ToUniversalTime().ToOADate();
+                mapped[i] = new Tick(utcPos, t.Label, t.IsMajor);
+            }
+
+            Ticks = mapped;
+        }
     }
 }

@@ -80,8 +80,7 @@ public sealed class PingService : IAsyncDisposable
                 Host = settings.Host,
                 IntervalSeconds = settings.IntervalSeconds,
                 TimeoutMs = settings.TimeoutMs,
-                WarningMultiplier = settings.WarningMultiplier,
-                RollingWindow = settings.RollingWindow
+                WarningThresholdMs = settings.WarningThresholdMs
             };
             _detector.Configure(_settings);
         }

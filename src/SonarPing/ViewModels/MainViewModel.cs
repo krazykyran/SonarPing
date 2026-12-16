@@ -263,6 +263,30 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
         {
             IsExporting = true;
             ExportViewportCommand.NotifyCanExecuteChanged();
+
+            var useLocalTime = false;
+            if (_window.Content?.XamlRoot is { } xamlRoot)
+            {
+                var tzDialog = new ContentDialog
+                {
+                    Title = "Export timestamps",
+                    Content = "Choose the timezone for exported timestamps:",
+                    PrimaryButtonText = "Local time",
+                    SecondaryButtonText = "UTC",
+                    CloseButtonText = "Cancel",
+                    DefaultButton = ContentDialogButton.Primary,
+                    XamlRoot = xamlRoot
+                };
+
+                var choice = await tzDialog.ShowAsync();
+                if (choice == ContentDialogResult.None)
+                {
+                    return;
+                }
+
+                useLocalTime = choice == ContentDialogResult.Primary;
+            }
+
             var picker = new FileSavePicker();
             var hwnd = WindowNative.GetWindowHandle(_window);
             InitializeWithWindow.Initialize(picker, hwnd);
@@ -277,10 +301,9 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
                 return;
             }
 
-            await _export.ExportAsync(file.Path, Chart.ViewportStart, Chart.ViewportEnd);
-            StatusText = file.FileType.Equals(".csv", StringComparison.OrdinalIgnoreCase)
-                ? $"Exported CSV pair next to {file.Name}"
-                : $"Exported {file.Name}";
+            await _export.ExportAsync(file.Path, Chart.ViewportStart, Chart.ViewportEnd, useLocalTime);
+            var tzLabel = useLocalTime ? "local time" : "UTC";
+            StatusText = $"Exported {file.Name} ({tzLabel})";
         }
         catch (Exception ex)
         {
