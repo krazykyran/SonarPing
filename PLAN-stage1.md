@@ -6,7 +6,7 @@
 
 ## Status
 
-**Planned** — not yet implemented. Builds on stage 0 (`PLAN-stage0.md`). Scope is three product features that turn SonarPing into something you can leave running in the background and share incident data from:
+**Implemented on `main`** (stage-1 code landed; smoke-verify tray / toasts / export on your machine). Builds on stage 0 (`PLAN-stage0.md`). Scope is three product features that turn SonarPing into something you can leave running in the background and share incident data from:
 
 1. **System tray + minimize / close to tray**
 2. **Windows toast notifications** (outage start + recovery)
@@ -27,7 +27,7 @@ Stage 0 already monitors one host, charts RTT, and logs diagnostics. Stage 1 add
 | Area | Choice |
 |------|--------|
 | Brand icon | Use **`assets/sonarping-icon.jpg`** as the stage-1 mark; produce `Assets/AppIcon.ico` + tray/toast PNG sizes from it (same motif: navy / teal rings / lime ping) |
-| Tray | **NotifyIcon-style tray icon** (Win32 / well-supported WinUI helper such as `H.NotifyIcon` or equivalent) using the SonarPing mark. Left-click or “Open” restores the main window; context menu: Open, Start/Stop (reflects current state), Exit |
+| Tray | **Win32 `Shell_NotifyIcon`** (not H.NotifyIcon — that fail-fast crashed unpackaged WinUI via CoreMessagingXP). Double-click / balloon click restores; context menu: Open, Start/Stop, Exit. Alerts use tray balloons (AppNotificationManager.Register skipped for the same crash class) |
 | Close / minimize | **Minimize to tray** (optional setting, default **on**). **Close to tray** (optional setting, default **on**) — X hides the window; **Exit** only from tray menu or an explicit File/Exit (or Settings) path. First-run tooltip: “SonarPing is still running in the tray” |
 | Single instance | **Stay single-process** — tray owns the same `PingService` instance; no second EXE |
 | Notifications | **Windows App SDK app notifications** (toast). Unpackaged: register a stable **AUMID** + icon so toasts attribute correctly |
@@ -139,16 +139,16 @@ Existing keys unchanged (`Host`, `IntervalSeconds`, `TimeoutMs`, `WarningMultipl
 
 | # | Item | Status |
 |---|------|--------|
-| 0 | Convert `assets/sonarping-icon.jpg` → app `.ico` + tray/toast PNGs; wire window + tray | Pending |
-| 1 | Settings keys + load/save for tray & notify prefs | Pending |
-| 2 | `TrayService` + minimize/close interception + Exit path | Pending |
-| 3 | `EventDetector` Recovery event (or documented toast-only edge) | Pending |
-| 4 | `NotificationService` + outage/recovery toasts + Open→center chart | Pending |
-| 5 | Repository range APIs if missing | Pending |
-| 6 | `ExportService` CSV + JSON + Export UI / picker | Pending |
-| 7 | Settings flyout wired | Pending |
-| 8 | Manual test: hide to tray, outage toast, recovery toast, export viewport | Pending |
-| 9 | Smoke publish single EXE still works with tray + toasts | Pending |
+| 0 | Convert `assets/sonarping-icon.jpg` → app `.ico` + tray/toast PNGs; wire window + tray | Done |
+| 1 | Settings keys + load/save for tray & notify prefs | Done |
+| 2 | `TrayService` + minimize/close interception + Exit path | Done |
+| 3 | `EventDetector` Recovery event (or documented toast-only edge) | Done |
+| 4 | `NotificationService` + outage/recovery toasts + Open→center chart | Done |
+| 5 | Repository range APIs if missing | Done (already present) |
+| 6 | `ExportService` CSV + JSON + Export UI / picker | Done |
+| 7 | Settings flyout wired | Done |
+| 8 | Manual test: hide to tray, outage toast, recovery toast, export viewport | Pending (user) |
+| 9 | Smoke publish single EXE still works with tray + toasts | Optional / pending |
 
 ## Out of scope for stage 1
 

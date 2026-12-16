@@ -7,4 +7,12 @@ public sealed class AppSettings
     public int TimeoutMs { get; set; } = 3000;
     public double WarningMultiplier { get; set; } = 2.0;
     public int RollingWindow { get; set; } = 20;
+
+    public bool MinimizeToTray { get; set; } = true;
+    public bool CloseToTray { get; set; } = true;
+    public bool NotifyOnOutage { get; set; } = true;
+    public bool NotifyOnRecovery { get; set; } = true;
+
+    /// <summary>One-shot "still running in the tray" tip after first close-to-tray.</summary>
+    public bool ShownCloseToTrayTip { get; set; }
 }

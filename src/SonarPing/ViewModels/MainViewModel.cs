@@ -1,9 +1,13 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.UI.Dispatching;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using SonarPing.Data;
 using SonarPing.Models;
 using SonarPing.Services;
+using Windows.Storage.Pickers;
+using WinRT.Interop;
 
 namespace SonarPing.ViewModels;
 
@@ -12,7 +16,12 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
     private readonly SettingsRepository _settingsRepo;
     private readonly SampleRepository _samples;
     private readonly PingService _pingService;
+    private readonly ExportService _export;
+    private readonly NotificationService _notifications;
+    private readonly TrayService _tray;
     private readonly DispatcherQueue _dispatcher;
+    private Window? _window;
+    private bool _disposed;
 
     [ObservableProperty]
     private string _host = "8.8.8.8";
@@ -22,6 +31,21 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     [ObservableProperty]
     private string _statusText = "Stopped";
+
+    [ObservableProperty]
+    private bool _minimizeToTray = true;
+
+    [ObservableProperty]
+    private bool _closeToTray = true;
+
+    [ObservableProperty]
+    private bool _notifyOnOutage = true;
+
+    [ObservableProperty]
+    private bool _notifyOnRecovery = true;
+
+    [ObservableProperty]
+    private bool _isExporting;
 
     public DiagnosticsViewModel Diagnostics { get; }
 
@@ -35,17 +59,27 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
         SampleRepository samples,
         PingService pingService,
         ChartViewModel chart,
+        ExportService export,
+        NotificationService notifications,
+        TrayService tray,
         DispatcherQueue dispatcher)
     {
         _settingsRepo = settingsRepo;
         _samples = samples;
         _pingService = pingService;
         Chart = chart;
+        _export = export;
+        _notifications = notifications;
+        _tray = tray;
         _dispatcher = dispatcher;
         Diagnostics = new DiagnosticsViewModel();
 
         var settings = _settingsRepo.Load();
         Host = settings.Host;
+        MinimizeToTray = settings.MinimizeToTray;
+        CloseToTray = settings.CloseToTray;
+        NotifyOnOutage = settings.NotifyOnOutage;
+        NotifyOnRecovery = settings.NotifyOnRecovery;
         _pingService.ApplySettings(settings);
 
         foreach (var sample in _samples.GetRecent(100))
@@ -60,6 +94,23 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
 
         // Start immediately; user stops only when changing host (or pausing).
         StartMonitoring();
+    }
+
+    public void AttachWindow(Window window)
+    {
+        _window = window;
+        if (window is MainWindow mainWindow)
+        {
+            _tray.Attach(mainWindow, this);
+            _tray.JumpToTimeRequested += OnTrayJumpToTime;
+        }
+
+        ExportViewportCommand.NotifyCanExecuteChanged();
+    }
+
+    private void OnTrayJumpToTime(object? sender, DateTimeOffset timestampUtc)
+    {
+        _dispatcher.TryEnqueue(() => Chart.CenterOn(timestampUtc));
     }
 
     private void OnSampleRecorded(object? sender, PingSample sample)
@@ -93,27 +144,37 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     private void OnEventRecorded(object? sender, PingEvent evt)
     {
-        if (evt.Severity != EventSeverity.Warning)
-        {
-            return;
-        }
-
         _dispatcher.TryEnqueue(() =>
         {
-            DiagnosticsSink.Add(
-                DiagnosticSeverity.Warning,
-                evt.Message,
-                evt.TimestampUtc);
+            var severity = evt.Severity switch
+            {
+                EventSeverity.Critical => DiagnosticSeverity.Error,
+                EventSeverity.Warning => DiagnosticSeverity.Warning,
+                _ => DiagnosticSeverity.Info
+            };
+
+            DiagnosticsSink.Add(severity, evt.Message, evt.TimestampUtc);
+
+            if (!IsRunning)
+            {
+                return;
+            }
+
+            if (evt.Kind == EventKind.Outage)
+            {
+                _tray.RememberAlert(evt.TimestampUtc);
+                _notifications.ShowOutage(evt);
+            }
+            else if (evt.Kind == EventKind.Recovery)
+            {
+                _tray.RememberAlert(evt.TimestampUtc);
+                _notifications.ShowRecovery(evt);
+            }
         });
     }
 
     public void JumpToDiagnostic(DiagnosticEntry entry)
     {
-        if (entry.Severity is not (DiagnosticSeverity.Error or DiagnosticSeverity.Warning))
-        {
-            return;
-        }
-
         Chart.CenterOn(entry.Timestamp.ToUniversalTime());
     }
 
@@ -168,6 +229,81 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
         StatusText = $"Next {_pingService.SimulatedLatencyRemaining} pings will record at 2× RTT";
     }
 
+    partial void OnMinimizeToTrayChanged(bool value) => PersistUiSettings();
+    partial void OnCloseToTrayChanged(bool value) => PersistUiSettings();
+    partial void OnNotifyOnOutageChanged(bool value) => PersistUiSettings();
+    partial void OnNotifyOnRecoveryChanged(bool value) => PersistUiSettings();
+
+    private void PersistUiSettings()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        var settings = _settingsRepo.Load();
+        settings.MinimizeToTray = MinimizeToTray;
+        settings.CloseToTray = CloseToTray;
+        settings.NotifyOnOutage = NotifyOnOutage;
+        settings.NotifyOnRecovery = NotifyOnRecovery;
+        _settingsRepo.Save(settings);
+    }
+
+    private bool CanExportViewport() => !IsExporting && _window is not null;
+
+    [RelayCommand(CanExecute = nameof(CanExportViewport))]
+    private async Task ExportViewportAsync()
+    {
+        if (_window is null || IsExporting)
+        {
+            return;
+        }
+
+        try
+        {
+            IsExporting = true;
+            ExportViewportCommand.NotifyCanExecuteChanged();
+            var picker = new FileSavePicker();
+            var hwnd = WindowNative.GetWindowHandle(_window);
+            InitializeWithWindow.Initialize(picker, hwnd);
+            picker.SuggestedStartLocation = PickerLocationId.DocumentsLibrary;
+            picker.SuggestedFileName = $"sonarping-{DateTime.Now:yyyyMMdd-HHmmss}";
+            picker.FileTypeChoices.Add("JSON", [".json"]);
+            picker.FileTypeChoices.Add("CSV", [".csv"]);
+
+            var file = await picker.PickSaveFileAsync();
+            if (file is null)
+            {
+                return;
+            }
+
+            await _export.ExportAsync(file.Path, Chart.ViewportStart, Chart.ViewportEnd);
+            StatusText = file.FileType.Equals(".csv", StringComparison.OrdinalIgnoreCase)
+                ? $"Exported CSV pair next to {file.Name}"
+                : $"Exported {file.Name}";
+        }
+        catch (Exception ex)
+        {
+            StatusText = $"Export failed: {ex.Message}";
+            if (_window?.Content?.XamlRoot is { } root)
+            {
+                var dialog = new ContentDialog
+                {
+                    Title = "Export failed",
+                    Content = ex.Message,
+                    CloseButtonText = "OK",
+                    XamlRoot = root
+                };
+                _ = dialog.ShowAsync();
+            }
+        }
+        finally
+        {
+            IsExporting = false;
+            ExportViewportCommand.NotifyCanExecuteChanged();
+        }
+    }
+
     private static DiagnosticEntry FromSample(PingSample sample) => new()
     {
         Timestamp = sample.TimestampUtc,
@@ -177,8 +313,17 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
         _pingService.SampleRecorded -= OnSampleRecorded;
         _pingService.EventRecorded -= OnEventRecorded;
+        _tray.JumpToTimeRequested -= OnTrayJumpToTime;
+        _tray.Dispose();
+        _notifications.Dispose();
         await _pingService.DisposeAsync();
     }
 }

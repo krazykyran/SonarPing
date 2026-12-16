@@ -2,6 +2,7 @@ namespace SonarPing.Models;
 
 public enum EventSeverity
 {
+    Info,
     Warning,
     Critical
 }
@@ -9,7 +10,8 @@ public enum EventSeverity
 public enum EventKind
 {
     HighLatency,
-    Outage
+    Outage,
+    Recovery
 }
 
 public sealed class PingEvent

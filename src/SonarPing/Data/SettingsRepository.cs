@@ -37,6 +37,21 @@ public sealed class SettingsRepository
                     case "RollingWindow" when int.TryParse(value, out var window):
                         settings.RollingWindow = window;
                         break;
+                    case "MinimizeToTray" when bool.TryParse(value, out var minimizeToTray):
+                        settings.MinimizeToTray = minimizeToTray;
+                        break;
+                    case "CloseToTray" when bool.TryParse(value, out var closeToTray):
+                        settings.CloseToTray = closeToTray;
+                        break;
+                    case "NotifyOnOutage" when bool.TryParse(value, out var notifyOutage):
+                        settings.NotifyOnOutage = notifyOutage;
+                        break;
+                    case "NotifyOnRecovery" when bool.TryParse(value, out var notifyRecovery):
+                        settings.NotifyOnRecovery = notifyRecovery;
+                        break;
+                    case "ShownCloseToTrayTip" when bool.TryParse(value, out var shownTip):
+                        settings.ShownCloseToTrayTip = shownTip;
+                        break;
                 }
             }
 
@@ -51,6 +66,11 @@ public sealed class SettingsRepository
         Upsert("TimeoutMs", settings.TimeoutMs.ToString());
         Upsert("WarningMultiplier", settings.WarningMultiplier.ToString(System.Globalization.CultureInfo.InvariantCulture));
         Upsert("RollingWindow", settings.RollingWindow.ToString());
+        Upsert("MinimizeToTray", settings.MinimizeToTray.ToString());
+        Upsert("CloseToTray", settings.CloseToTray.ToString());
+        Upsert("NotifyOnOutage", settings.NotifyOnOutage.ToString());
+        Upsert("NotifyOnRecovery", settings.NotifyOnRecovery.ToString());
+        Upsert("ShownCloseToTrayTip", settings.ShownCloseToTrayTip.ToString());
     }
 
     private void Upsert(string key, string value)

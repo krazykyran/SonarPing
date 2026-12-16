@@ -37,6 +37,8 @@
 
   <ItemGroup>
     <Content Include="Assets\AppIcon.ico" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="Assets\TrayIcon.png" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="Assets\ToastIcon.png" CopyToPublishDirectory="PreserveNewest" />
     <Manifest Include="$(ApplicationManifest)" />
   </ItemGroup>
 

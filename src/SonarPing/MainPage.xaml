@@ -87,6 +87,7 @@
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
 
             <TextBlock
@@ -116,6 +117,33 @@
                 Command="{x:Bind ViewModel.ToggleCommand}"
                 Content="{x:Bind StartStopLabel, Mode=OneWay}"
                 Style="{StaticResource AccentButtonStyle}" />
+            <Button
+                Grid.Column="6"
+                ToolTipService.ToolTip="Settings">
+                <Button.Flyout>
+                    <Flyout Placement="Bottom">
+                        <StackPanel Spacing="12" MinWidth="240">
+                            <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="Settings" />
+                            <ToggleSwitch
+                                Header="Minimize to tray"
+                                IsOn="{x:Bind ViewModel.MinimizeToTray, Mode=TwoWay}" />
+                            <ToggleSwitch
+                                Header="Close to tray"
+                                IsOn="{x:Bind ViewModel.CloseToTray, Mode=TwoWay}" />
+                            <ToggleSwitch
+                                Header="Notify on outage"
+                                IsOn="{x:Bind ViewModel.NotifyOnOutage, Mode=TwoWay}" />
+                            <ToggleSwitch
+                                Header="Notify on recovery"
+                                IsOn="{x:Bind ViewModel.NotifyOnRecovery, Mode=TwoWay}" />
+                        </StackPanel>
+                    </Flyout>
+                </Button.Flyout>
+                <FontIcon
+                    FontFamily="{ThemeResource SymbolThemeFontFamily}"
+                    FontSize="16"
+                    Glyph="&#xE713;" />
+            </Button>
         </Grid>
 
         <!-- Chart -->
@@ -234,6 +262,11 @@
                             </Button>
                         </StackPanel>
                     </Border>
+                    <Button
+                        Padding="10,5"
+                        Command="{x:Bind ViewModel.ExportViewportCommand}"
+                        Content="Export…"
+                        ToolTipService.ToolTip="Export samples and events for the current viewport (JSON or CSV)" />
                 </StackPanel>
 
                 <TextBlock

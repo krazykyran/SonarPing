@@ -10,6 +10,7 @@ WinUI 3 desktop app that pings a single host every 5 seconds, stores results in 
 - High-latency warnings when RTT exceeds **2×** the rolling mean
 - Diagnostics pane with severity filters, search, pause, and clear
 - Dev helpers: queue simulated packet loss or 2× latency on upcoming real ICMP pings
+- System tray (minimize / close to tray), outage & recovery toasts, viewport export (JSON / CSV)
 
 ## Requirements
 

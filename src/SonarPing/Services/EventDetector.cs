@@ -31,7 +31,8 @@ public sealed class EventDetector
     }
 
     /// <summary>
-    /// Evaluates a sample and returns at most one event (outage start or high-latency warning).
+    /// Evaluates a sample and returns at most one event
+    /// (outage start, recovery, or high-latency warning).
     /// </summary>
     public PingEvent? Evaluate(PingSample sample)
     {
@@ -55,22 +56,42 @@ public sealed class EventDetector
                 };
             }
 
-            _inOutage = false;
+            if (_inOutage)
+            {
+                _inOutage = false;
+                if (sample.RttMs is long recoveredRtt)
+                {
+                    RememberRtt(recoveredRtt);
+                }
 
-            if (sample.RttMs is not long rtt)
+                var rttText = sample.RttMs is long rtt ? $"{rtt}ms" : "ok";
+                return new PingEvent
+                {
+                    TimestampUtc = sample.TimestampUtc,
+                    Severity = EventSeverity.Info,
+                    Kind = EventKind.Recovery,
+                    Message = $"Restored for {sample.Host}: {rttText}",
+                    SampleId = sample.Id
+                };
+            }
+
+            if (sample.RttMs is not long rttMs)
             {
                 return null;
             }
 
-            var warning = MaybeWarning(sample, rtt);
-
-            _recentSuccessfulRtts.Enqueue(rtt);
-            while (_recentSuccessfulRtts.Count > RollingWindow)
-            {
-                _recentSuccessfulRtts.Dequeue();
-            }
-
+            var warning = MaybeWarning(sample, rttMs);
+            RememberRtt(rttMs);
             return warning;
+        }
+    }
+
+    private void RememberRtt(long rtt)
+    {
+        _recentSuccessfulRtts.Enqueue(rtt);
+        while (_recentSuccessfulRtts.Count > RollingWindow)
+        {
+            _recentSuccessfulRtts.Dequeue();
         }
     }
 
