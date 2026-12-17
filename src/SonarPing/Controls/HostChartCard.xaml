@@ -1,0 +1,109 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<UserControl
+    x:Class="SonarPing.Controls.HostChartCard"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:scottPlot="using:ScottPlot.WinUI">
+
+    <Border
+        x:Name="CardBorder"
+        Margin="0,0,0,10"
+        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+        BorderThickness="1"
+        CornerRadius="8">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <!-- Compact card header -->
+            <Grid
+                Grid.Row="0"
+                Padding="10,6,6,6"
+                BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+                BorderThickness="0,0,0,1"
+                ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <CheckBox
+                    x:Name="SelectCheckBox"
+                    Grid.Column="0"
+                    MinWidth="0"
+                    Padding="0"
+                    VerticalAlignment="Center"
+                    Checked="OnSelectCheckedChanged"
+                    Unchecked="OnSelectCheckedChanged"
+                    ToolTipService.ToolTip="Select this host chart for Export" />
+
+                <StackPanel
+                    Grid.Column="1"
+                    Orientation="Horizontal"
+                    Spacing="8"
+                    VerticalAlignment="Center">
+                    <Ellipse
+                        x:Name="StatusDot"
+                        Width="8"
+                        Height="8"
+                        VerticalAlignment="Center" />
+                    <TextBlock
+                        x:Name="HostNameText"
+                        FontSize="13"
+                        FontWeight="SemiBold"
+                        VerticalAlignment="Center"
+                        TextTrimming="CharacterEllipsis" />
+                    <Border
+                        Padding="6,1"
+                        CornerRadius="4"
+                        VerticalAlignment="Center"
+                        Background="{ThemeResource SubtleFillColorSecondaryBrush}">
+                        <TextBlock
+                            x:Name="ProbeTagText"
+                            FontSize="11"
+                            FontFamily="Cascadia Mono, Consolas"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </Border>
+                    <TextBlock
+                        x:Name="IpText"
+                        FontSize="11"
+                        FontFamily="Cascadia Mono, Consolas"
+                        VerticalAlignment="Center"
+                        Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                </StackPanel>
+
+                <TextBlock
+                    x:Name="ViewportStatsText"
+                    Grid.Column="2"
+                    VerticalAlignment="Center"
+                    FontSize="11"
+                    FontFamily="Cascadia Mono, Consolas"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+
+                <Button
+                    Grid.Column="3"
+                    Style="{StaticResource ToolbarButtonStyle}"
+                    Padding="6,4"
+                    MinHeight="24"
+                    Click="OnUnpinClick"
+                    ToolTipService.ToolTip="Hide chart (keeps monitoring host)">
+                    <FontIcon
+                        FontFamily="{ThemeResource SymbolThemeFontFamily}"
+                        FontSize="11"
+                        Glyph="&#xE711;" />
+                </Button>
+            </Grid>
+
+            <!-- Synchronized ScottPlot chart -->
+            <scottPlot:WinUIPlot
+                x:Name="PlotControl"
+                Grid.Row="1"
+                Height="220" />
+        </Grid>
+    </Border>
+</UserControl>

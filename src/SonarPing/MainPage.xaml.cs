@@ -1,7 +1,10 @@
+using System.Diagnostics;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Navigation;
+using SonarPing.Dialogs;
 using SonarPing.Models;
 using SonarPing.ViewModels;
 
@@ -11,11 +14,8 @@ public sealed partial class MainPage : Page
 {
     private ScrollViewer? _logScrollViewer;
     private ItemsStackPanel? _logItemsPanel;
-    private bool _chartAttached;
 
     public MainViewModel ViewModel { get; private set; } = null!;
-
-    public string StartStopLabel { get; private set; } = "Start";
 
     public MainPage()
     {
@@ -23,23 +23,418 @@ public sealed partial class MainPage : Page
         Loaded += MainPage_Loaded;
     }
 
+    public Visibility BoolToVis(bool value) => value ? Visibility.Visible : Visibility.Collapsed;
+
     private void MainPage_Loaded(object sender, RoutedEventArgs e)
     {
         EnsureLogScrollHooks();
         ApplyScrollMode();
-        AttachChartIfReady();
+        ApplyPaneDimensions();
         SyncZoomButtons();
+        SyncThemeMenuChecks();
+        ActualThemeChanged += (_, _) => SyncZoomButtons();
     }
 
-    private void AttachChartIfReady()
+    protected override void OnNavigatedTo(NavigationEventArgs e)
     {
-        if (_chartAttached || ViewModel is null)
+        base.OnNavigatedTo(e);
+        if (e.Parameter is not MainViewModel vm)
         {
             return;
         }
 
-        ViewModel.Chart.Attach(RttChart);
-        _chartAttached = true;
+        if (ViewModel is not null)
+        {
+            ViewModel.PropertyChanged -= ViewModel_PropertyChanged;
+            ViewModel.Diagnostics.PropertyChanged -= Diagnostics_PropertyChanged;
+            ViewModel.Timeline.PropertyChanged -= Timeline_PropertyChanged;
+        }
+
+        ViewModel = vm;
+        ViewModel.PropertyChanged += ViewModel_PropertyChanged;
+        ViewModel.Diagnostics.PropertyChanged += Diagnostics_PropertyChanged;
+        ViewModel.Timeline.PropertyChanged += Timeline_PropertyChanged;
+
+        Bindings.Update();
+        ApplyPaneDimensions();
+        SyncZoomButtons();
+        SyncThemeMenuChecks();
+        ApplyScrollMode();
+    }
+
+    private void ViewModel_PropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(MainViewModel.IsLeftPaneVisible)
+            or nameof(MainViewModel.LeftPaneWidth)
+            or nameof(MainViewModel.IsDiagnosticsPaneVisible)
+            or nameof(MainViewModel.DiagnosticsPaneHeight))
+        {
+            ApplyPaneDimensions();
+        }
+        else if (e.PropertyName == nameof(MainViewModel.AppTheme))
+        {
+            SyncThemeMenuChecks();
+        }
+    }
+
+    private void Timeline_PropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(ChartTimelineCoordinator.SelectedZoom))
+        {
+            SyncZoomButtons();
+        }
+    }
+
+    private void Diagnostics_PropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(DiagnosticsViewModel.IsPaused) or nameof(DiagnosticsViewModel.PauseLabel))
+        {
+            ApplyScrollMode();
+        }
+    }
+
+    private void ApplyPaneDimensions()
+    {
+        if (ViewModel is null)
+        {
+            return;
+        }
+
+        LeftPaneColumn.Width = ViewModel.IsLeftPaneVisible
+            ? new GridLength(Math.Clamp(ViewModel.LeftPaneWidth, 180, 560))
+            : new GridLength(0);
+
+        DiagnosticsRow.Height = ViewModel.IsDiagnosticsPaneVisible
+            ? new GridLength(Math.Clamp(ViewModel.DiagnosticsPaneHeight, 110, 520))
+            : new GridLength(0);
+    }
+
+    private void OnLeftSplitterDragDelta(object? sender, double delta)
+    {
+        if (ViewModel is null)
+        {
+            return;
+        }
+
+        var next = Math.Clamp(LeftPaneColumn.Width.Value + delta, 180, 560);
+        LeftPaneColumn.Width = new GridLength(next);
+        ViewModel.LeftPaneWidth = next;
+    }
+
+    private void OnDiagnosticsSplitterDragDelta(object? sender, double delta)
+    {
+        if (ViewModel is null)
+        {
+            return;
+        }
+
+        // Dragging splitter down decreases bottom diagnostics pane height
+        var next = Math.Clamp(DiagnosticsRow.Height.Value - delta, 110, 520);
+        DiagnosticsRow.Height = new GridLength(next);
+        ViewModel.DiagnosticsPaneHeight = next;
+    }
+
+    private void OnSplitterDragCompleted(object? sender, EventArgs e)
+    {
+        ViewModel?.PersistSettings();
+    }
+
+    private void OnCollapseLeftPaneClick(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel is not null)
+        {
+            ViewModel.IsLeftPaneVisible = false;
+        }
+    }
+
+    private void OnCollapseDiagnosticsClick(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel is not null)
+        {
+            ViewModel.IsDiagnosticsPaneVisible = false;
+        }
+    }
+
+    private void OnStatusDiagnosticsBadgeClick(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel is not null)
+        {
+            ViewModel.IsDiagnosticsPaneVisible = true;
+        }
+    }
+
+    private void ZoomSegment_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel is null || sender is not FrameworkElement { Tag: string token })
+        {
+            return;
+        }
+
+        ViewModel.Timeline.SetZoomCommand.Execute(token);
+        SyncZoomButtons();
+    }
+
+    private void SyncZoomButtons()
+    {
+        if (ViewModel is null)
+        {
+            return;
+        }
+
+        var selected = ViewModel.Timeline.SelectedZoom;
+        ApplyZoomAppearance(Zoom10mButton, selected == "10m");
+        ApplyZoomAppearance(Zoom1hButton, selected == "1h");
+        ApplyZoomAppearance(Zoom4hButton, selected == "4h");
+        ApplyZoomAppearance(Zoom24hButton, selected == "24h");
+        ApplyZoomAppearance(Zoom7dButton, selected == "7d");
+    }
+
+    private void ApplyZoomAppearance(Button button, bool selected)
+    {
+        if (selected)
+        {
+            // Resolve from the button's ActualTheme so Dark mode keeps light-on-accent text.
+            button.Background = ResolveThemeBrush(button, "AccentFillColorDefaultBrush");
+            button.Foreground = ResolveThemeBrush(button, "TextOnAccentFillColorPrimaryBrush");
+        }
+        else
+        {
+            // Clear so ZoomSegmentButtonStyle ThemeResource Foreground tracks Dark/Light correctly.
+            button.ClearValue(Control.BackgroundProperty);
+            button.ClearValue(Control.ForegroundProperty);
+        }
+    }
+
+    private static Brush ResolveThemeBrush(FrameworkElement element, string key)
+    {
+        var theme = element.ActualTheme;
+        if (theme == ElementTheme.Default)
+        {
+            theme = Application.Current.RequestedTheme == ApplicationTheme.Dark
+                ? ElementTheme.Dark
+                : ElementTheme.Light;
+        }
+
+        var themeName = theme == ElementTheme.Dark ? "Dark" : "Light";
+        if (Application.Current.Resources.ThemeDictionaries.TryGetValue(themeName, out var dictObj)
+            && dictObj is ResourceDictionary themeDict
+            && themeDict.TryGetValue(key, out var themed)
+            && themed is Brush themedBrush)
+        {
+            return themedBrush;
+        }
+
+        if (Application.Current.Resources.TryGetValue(key, out var fallback) && fallback is Brush brush)
+        {
+            return brush;
+        }
+
+        return new SolidColorBrush(Microsoft.UI.Colors.White);
+    }
+
+    private void SyncThemeMenuChecks()
+    {
+        if (ViewModel is null)
+        {
+            return;
+        }
+
+        ThemeSystemItem.IsChecked = ViewModel.AppTheme == "System";
+        ThemeLightItem.IsChecked = ViewModel.AppTheme == "Light";
+        ThemeDarkItem.IsChecked = ViewModel.AppTheme == "Dark";
+    }
+
+    private void OnThemeRadioClick(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel is not null && sender is FrameworkElement { Tag: string theme })
+        {
+            ViewModel.SetTheme(theme);
+        }
+    }
+
+    private void OnResetLayoutClick(object sender, RoutedEventArgs e) => ViewModel?.ResetLayout();
+
+    private void OnExitClick(object sender, RoutedEventArgs e) => ViewModel?.RequestExit();
+
+    private async void OnAddHostClick(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel is null || XamlRoot is null)
+        {
+            return;
+        }
+
+        var created = await HostEditorDialog.ShowAsync(XamlRoot, ViewModel.CurrentSettings);
+        if (created is not null)
+        {
+            await ViewModel.AddHostAsync(created);
+        }
+    }
+
+    private async void OnEditSelectedHostClick(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel is null || XamlRoot is null)
+        {
+            return;
+        }
+
+        if (ViewModel.SelectedHost is not { } host)
+        {
+            OnAppSettingsClick(sender, e);
+            return;
+        }
+
+        var updated = await HostEditorDialog.ShowAsync(XamlRoot, ViewModel.CurrentSettings, host.Config);
+        if (updated is not null)
+        {
+            await ViewModel.UpdateHostAsync(host, updated);
+        }
+    }
+
+    private async void OnHostsListDoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
+    {
+        if (ViewModel?.SelectedHost is { } host && XamlRoot is not null)
+        {
+            var updated = await HostEditorDialog.ShowAsync(XamlRoot, ViewModel.CurrentSettings, host.Config);
+            if (updated is not null)
+            {
+                await ViewModel.UpdateHostAsync(host, updated);
+            }
+        }
+    }
+
+    private async void OnContextEditHostClick(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel is null || XamlRoot is null || sender is not FrameworkElement { Tag: HostViewModel host })
+        {
+            return;
+        }
+
+        var updated = await HostEditorDialog.ShowAsync(XamlRoot, ViewModel.CurrentSettings, host.Config);
+        if (updated is not null)
+        {
+            await ViewModel.UpdateHostAsync(host, updated);
+        }
+    }
+
+    private void OnContextToggleChartClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: HostViewModel host })
+        {
+            host.IsCharted = !host.IsCharted;
+        }
+    }
+
+    private async void OnContextToggleEnabledClick(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel is not null && sender is FrameworkElement { Tag: HostViewModel host })
+        {
+            await ViewModel.ToggleHostEnabledAsync(host);
+        }
+    }
+
+    private void OnContextSimulateLossClick(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel is not null && sender is FrameworkElement { Tag: HostViewModel host })
+        {
+            ViewModel.SimulateLossOnHost(host);
+        }
+    }
+
+    private void OnContextSimulateLatencyClick(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel is not null && sender is FrameworkElement { Tag: HostViewModel host })
+        {
+            ViewModel.SimulateLatencyOnHost(host);
+        }
+    }
+
+    private async void OnContextRemoveHostClick(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel is null || sender is not FrameworkElement { Tag: HostViewModel host })
+        {
+            return;
+        }
+
+        await ViewModel.RemoveHostAsync(host);
+    }
+
+    private async void OnAppSettingsClick(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel is null || XamlRoot is null)
+        {
+            return;
+        }
+
+        var saved = await AppSettingsDialog.ShowAsync(XamlRoot, ViewModel.CurrentSettings);
+        if (saved)
+        {
+            ViewModel.ApplyAppSettings(ViewModel.CurrentSettings);
+        }
+    }
+
+    private void OnOpenDataFolderClick(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel is null)
+        {
+            return;
+        }
+
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = ViewModel.DataFolderPath,
+                UseShellExecute = true
+            });
+        }
+        catch (Exception ex)
+        {
+            ViewModel.StatusText = $"Could not open folder: {ex.Message}";
+        }
+    }
+
+    private async void OnAboutClick(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel is null || XamlRoot is null)
+        {
+            return;
+        }
+
+        var content = new StackPanel { Spacing = 8, MaxWidth = 420 };
+        content.Children.Add(new TextBlock
+        {
+            Text = "SonarPing — Stage 2 Workbench",
+            Style = (Style)Application.Current.Resources["SubtitleTextBlockStyle"]
+        });
+        content.Children.Add(new TextBlock
+        {
+            Text = "Multi-host, multi-protocol network monitoring workbench (ICMP, TCP, DNS, NTP, SNMPv2c, HTTP/S, gRPC) built with WinUI 3, ScottPlot 5, and SQLite.",
+            TextWrapping = TextWrapping.Wrap
+        });
+        content.Children.Add(new TextBlock
+        {
+            Text = $"Settings JSON: {ViewModel.SettingsFilePath}\nTelemetry DB: {ViewModel.DatabaseFilePath}",
+            FontFamily = new FontFamily("Cascadia Mono, Consolas"),
+            FontSize = 11,
+            IsTextSelectionEnabled = true,
+            TextWrapping = TextWrapping.Wrap
+        });
+
+        var dialog = new ContentDialog
+        {
+            Title = "About SonarPing",
+            Content = content,
+            PrimaryButtonText = "Open Data Folder",
+            CloseButtonText = "Close",
+            DefaultButton = ContentDialogButton.Close,
+            XamlRoot = XamlRoot
+        };
+
+        var result = await dialog.ShowAsync();
+        if (result == ContentDialogResult.Primary)
+        {
+            OnOpenDataFolderClick(sender, e);
+        }
     }
 
     private void EnsureLogScrollHooks()
@@ -54,103 +449,6 @@ public sealed partial class MainPage : Page
         if (_logScrollViewer is not null)
         {
             _logScrollViewer.ViewChanged += LogScrollViewer_ViewChanged;
-        }
-    }
-
-    protected override void OnNavigatedTo(NavigationEventArgs e)
-    {
-        base.OnNavigatedTo(e);
-
-        if (e.Parameter is not MainViewModel vm)
-        {
-            return;
-        }
-
-        if (ViewModel is not null)
-        {
-            ViewModel.PropertyChanged -= ViewModel_PropertyChanged;
-            ViewModel.Diagnostics.PropertyChanged -= Diagnostics_PropertyChanged;
-            ViewModel.Chart.PropertyChanged -= Chart_PropertyChanged;
-        }
-
-        ViewModel = vm;
-        StartStopLabel = ViewModel.IsRunning ? "Stop" : "Start";
-        ViewModel.PropertyChanged += ViewModel_PropertyChanged;
-        ViewModel.Diagnostics.PropertyChanged += Diagnostics_PropertyChanged;
-        ViewModel.Chart.PropertyChanged += Chart_PropertyChanged;
-        Bindings.Update();
-        SyncZoomButtons();
-        ApplyScrollMode();
-        AttachChartIfReady();
-    }
-
-    private void ViewModel_PropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
-    {
-        if (e.PropertyName is nameof(MainViewModel.IsRunning))
-        {
-            StartStopLabel = ViewModel.IsRunning ? "Stop" : "Start";
-            Bindings.Update();
-        }
-    }
-
-    private void Chart_PropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
-    {
-        if (e.PropertyName is nameof(ChartViewModel.SelectedZoom))
-        {
-            SyncZoomButtons();
-        }
-
-        if (e.PropertyName is nameof(ChartViewModel.ViewportStartLabel)
-            or nameof(ChartViewModel.ViewportEndLabel))
-        {
-            Bindings.Update();
-        }
-    }
-
-    private void ZoomSegment_Click(object sender, RoutedEventArgs e)
-    {
-        if (ViewModel is null || sender is not FrameworkElement { Tag: string token })
-        {
-            return;
-        }
-
-        ViewModel.Chart.SetZoomCommand.Execute(token);
-        SyncZoomButtons();
-    }
-
-    private void SyncZoomButtons()
-    {
-        if (ViewModel is null)
-        {
-            return;
-        }
-
-        var selected = ViewModel.Chart.SelectedZoom;
-        ApplyZoomAppearance(Zoom10mButton, selected == "10m");
-        ApplyZoomAppearance(Zoom1hButton, selected == "1h");
-        ApplyZoomAppearance(Zoom4hButton, selected == "4h");
-    }
-
-    private static void ApplyZoomAppearance(Button button, bool selected)
-    {
-        if (selected)
-        {
-            button.Background = (Brush)Application.Current.Resources["AccentFillColorDefaultBrush"];
-            button.Foreground = (Brush)Application.Current.Resources["TextOnAccentFillColorPrimaryBrush"];
-        }
-        else
-        {
-            button.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-            button.Foreground = (Brush)Application.Current.Resources["TextFillColorPrimaryBrush"];
-        }
-    }
-
-    private void Diagnostics_PropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
-    {
-        if (e.PropertyName is nameof(DiagnosticsViewModel.IsPaused) or nameof(DiagnosticsViewModel.PauseLabel))
-        {
-            ApplyScrollMode();
-            Bindings.Update();
         }
     }
 

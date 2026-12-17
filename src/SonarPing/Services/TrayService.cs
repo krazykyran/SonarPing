@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using Microsoft.UI.Windowing;
-using SonarPing.Data;
 using SonarPing.ViewModels;
 using WinRT.Interop;
 
@@ -11,7 +10,7 @@ namespace SonarPing.Services;
 /// </summary>
 public sealed class TrayService : IDisposable
 {
-    private readonly SettingsRepository _settings;
+    private readonly JsonSettingsService _settings;
     private readonly NotificationService _notifications;
     private MainWindow? _window;
     private MainViewModel? _viewModel;
@@ -25,7 +24,7 @@ public sealed class TrayService : IDisposable
     private const int IdToggle = 1002;
     private const int IdExit = 1003;
 
-    public TrayService(SettingsRepository settings, NotificationService notifications)
+    public TrayService(JsonSettingsService settings, NotificationService notifications)
     {
         _settings = settings;
         _notifications = notifications;
@@ -43,7 +42,6 @@ public sealed class TrayService : IDisposable
         _notifications.BalloonFallback = ShowBalloon;
         window.AppWindow.Closing += OnClosing;
         window.AppWindow.Changed += OnAppWindowChanged;
-        viewModel.PropertyChanged += OnViewModelPropertyChanged;
 
         try
         {
@@ -67,18 +65,15 @@ public sealed class TrayService : IDisposable
 
         try
         {
-            if (_window.AppWindow.Presenter is OverlappedPresenter presenter)
+            if (_window.AppWindow.Presenter is OverlappedPresenter presenter
+                && presenter.State == OverlappedPresenterState.Minimized)
             {
-                if (presenter.State == OverlappedPresenterState.Minimized)
-                {
-                    presenter.Restore();
-                }
+                presenter.Restore();
             }
 
             _window.AppWindow.Show();
             _window.Activate();
 
-            // Ensure the HWND is actually visible (AppWindow.Hide edge cases).
             var hwnd = WindowNative.GetWindowHandle(_window);
             ShowWindowApi(hwnd, 9 /*SW_RESTORE*/);
             SetForegroundWindow(hwnd);
@@ -107,20 +102,14 @@ public sealed class TrayService : IDisposable
             return;
         }
 
-        if (!showTip)
-        {
-            return;
-        }
-
-        var settings = _settings.Load();
-        if (settings.ShownCloseToTrayTip)
+        if (!showTip || _settings.Current.ShownCloseToTrayTip)
         {
             return;
         }
 
         ShowBalloon("SonarPing", "SonarPing is still running in the tray.");
-        settings.ShownCloseToTrayTip = true;
-        _settings.Save(settings);
+        _settings.Current.ShownCloseToTrayTip = true;
+        _settings.Save();
     }
 
     public void RequestExit()
@@ -165,8 +154,6 @@ public sealed class TrayService : IDisposable
         if (msg == Win32TrayIcon.WmTrayCallback)
         {
             var mouseMsg = (int)lParam;
-            // WinUI often never sees WM_COMMAND from TrackPopupMenu — handle clicks here,
-            // and use TPM_RETURNCMD for the context menu so the choice is returned inline.
             if (mouseMsg is Win32TrayIcon.WmLButtonUp
                 or Win32TrayIcon.WmLButtonDblClk
                 or Win32TrayIcon.WmBalloonUserClick)
@@ -195,23 +182,14 @@ public sealed class TrayService : IDisposable
         {
             var hwnd = WindowNative.GetWindowHandle(_window);
             var menu = CreatePopupMenu();
-            AppendMenu(menu, 0, IdOpen, "Open");
-            AppendMenu(menu, 0, IdToggle, _viewModel.IsRunning ? "Stop" : "Start");
+            AppendMenu(menu, 0, IdOpen, "Open SonarPing");
+            AppendMenu(menu, 0, IdToggle, _viewModel.IsRunning ? "Stop All" : "Start All");
             AppendMenu(menu, 0x800 /*MF_SEPARATOR*/, 0, string.Empty);
             AppendMenu(menu, 0, IdExit, "Exit");
 
             GetCursorPos(out var pt);
             SetForegroundWindow(hwnd);
-            // TPM_RETURNCMD | TPM_RIGHTBUTTON — return the id instead of posting WM_COMMAND.
-            var cmd = (int)TrackPopupMenu(
-                menu,
-                0x0102,
-                pt.X,
-                pt.Y,
-                0,
-                hwnd,
-                nint.Zero);
-            // Classic tray quirk so the menu dismisses cleanly.
+            var cmd = (int)TrackPopupMenu(menu, 0x0102, pt.X, pt.Y, 0, hwnd, nint.Zero);
             PostMessage(hwnd, 0 /*WM_NULL*/, nint.Zero, nint.Zero);
             DestroyMenu(menu);
 
@@ -243,9 +221,9 @@ public sealed class TrayService : IDisposable
 
         try
         {
-            if (_viewModel.ToggleCommand.CanExecute(null))
+            if (_viewModel.ToggleMonitoringCommand.CanExecute(null))
             {
-                await _viewModel.ToggleCommand.ExecuteAsync(null);
+                await _viewModel.ToggleMonitoringCommand.ExecuteAsync(null);
             }
         }
         catch (Exception ex)
@@ -268,13 +246,7 @@ public sealed class TrayService : IDisposable
 
     private void OnClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
-        if (_exitRequested)
-        {
-            return;
-        }
-
-        var settings = _settings.Load();
-        if (!settings.CloseToTray)
+        if (_exitRequested || !_settings.Current.CloseToTray)
         {
             return;
         }
@@ -285,13 +257,7 @@ public sealed class TrayService : IDisposable
 
     private void OnAppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
     {
-        if (!args.DidPresenterChange || _exitRequested)
-        {
-            return;
-        }
-
-        var settings = _settings.Load();
-        if (!settings.MinimizeToTray)
+        if (!args.DidPresenterChange || _exitRequested || !_settings.Current.MinimizeToTray)
         {
             return;
         }
@@ -300,11 +266,6 @@ public sealed class TrayService : IDisposable
         {
             HideToTray();
         }
-    }
-
-    private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
-    {
-        // Context menu label is rebuilt on each right-click.
     }
 
     private void DisposeTray()
@@ -341,11 +302,6 @@ public sealed class TrayService : IDisposable
         {
             _window.AppWindow.Closing -= OnClosing;
             _window.AppWindow.Changed -= OnAppWindowChanged;
-        }
-
-        if (_viewModel is not null)
-        {
-            _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
         }
 
         if (_notifications.BalloonFallback == ShowBalloon)

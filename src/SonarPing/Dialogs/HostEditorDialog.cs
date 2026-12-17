@@ -1,0 +1,402 @@
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using SonarPing.Models;
+
+namespace SonarPing.Dialogs;
+
+/// <summary>
+/// Fluent ContentDialog for adding a new host or editing Host Properties across all 6 probe types.
+/// </summary>
+public static class HostEditorDialog
+{
+    public static async Task<HostConfig?> ShowAsync(
+        XamlRoot xamlRoot,
+        AppSettings defaults,
+        HostConfig? existing = null)
+    {
+        var isEdit = existing is not null;
+        var model = existing?.Clone() ?? new HostConfig
+        {
+            Id = Guid.NewGuid(),
+            Address = string.Empty,
+            DisplayName = string.Empty,
+            ProbeType = ProbeType.Icmp,
+            IntervalSeconds = defaults.DefaultIntervalSeconds,
+            TimeoutMs = defaults.DefaultTimeoutMs,
+            WarningThresholdMs = defaults.DefaultWarningThresholdMs,
+            IsEnabled = true,
+            IsCharted = true
+        };
+
+        var probeCombo = new ComboBox
+        {
+            Header = "Probe type",
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            ItemsSource = new[]
+            {
+                new ProbeOption(ProbeType.Icmp, "ICMP — Classic echo ping"),
+                new ProbeOption(ProbeType.Tcp, "TCP — Port handshake RTT"),
+                new ProbeOption(ProbeType.Dns, "DNS — Direct UDP lookup RTT"),
+                new ProbeOption(ProbeType.Ntp, "NTP — SNTP time query RTT"),
+                new ProbeOption(ProbeType.SnmpV2c, "SNMPv2c — UDP GET OID RTT"),
+                new ProbeOption(ProbeType.Http, "HTTP/S — Web TTFB & status"),
+                new ProbeOption(ProbeType.Grpc, "gRPC — Starlink Dishy / Health Check")
+            },
+            DisplayMemberPath = nameof(ProbeOption.Label)
+        };
+        probeCombo.SelectedIndex = (int)model.ProbeType;
+
+        var addressBox = new TextBox
+        {
+            Header = "Host / IP address",
+            PlaceholderText = "e.g. 8.8.8.8, router.local, or https://example.com",
+            Text = model.Address
+        };
+
+        var displayNameBox = new TextBox
+        {
+            Header = "Display name (optional)",
+            PlaceholderText = "Defaults to address",
+            Text = string.Equals(model.DisplayName, model.Address, StringComparison.Ordinal) ? string.Empty : model.DisplayName
+        };
+
+        // Probe-specific controls
+        var portBox = new NumberBox
+        {
+            Header = "Port",
+            Minimum = 1,
+            Maximum = 65535,
+            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline,
+            Value = model.Port ?? ProbeTypeInfo.GetDefaultPort(model.ProbeType) ?? 443
+        };
+
+        var dnsQueryBox = new TextBox
+        {
+            Header = "DNS query domain",
+            PlaceholderText = "example.com",
+            Text = string.IsNullOrWhiteSpace(model.QueryName) ? "example.com" : model.QueryName
+        };
+
+        var dnsRecordCombo = new ComboBox
+        {
+            Header = "Record type",
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            ItemsSource = new[] { "A", "AAAA" },
+            SelectedItem = string.Equals(model.DnsRecordType, "AAAA", StringComparison.OrdinalIgnoreCase) ? "AAAA" : "A"
+        };
+
+        var snmpCommunityBox = new TextBox
+        {
+            Header = "SNMPv2c community",
+            PlaceholderText = "public",
+            Text = string.IsNullOrWhiteSpace(model.SnmpCommunity) ? "public" : model.SnmpCommunity
+        };
+
+        var snmpOidBox = new TextBox
+        {
+            Header = "SNMP OID",
+            PlaceholderText = "1.3.6.1.2.1.1.3.0 (sysUpTime.0)",
+            Text = string.IsNullOrWhiteSpace(model.SnmpOid) ? "1.3.6.1.2.1.1.3.0" : model.SnmpOid
+        };
+
+        var httpMethodCombo = new ComboBox
+        {
+            Header = "HTTP method",
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            ItemsSource = new[] { "HEAD", "GET" },
+            SelectedItem = string.Equals(model.HttpMethod, "GET", StringComparison.OrdinalIgnoreCase) ? "GET" : "HEAD"
+        };
+
+        var httpMinBox = new NumberBox
+        {
+            Header = "Min status",
+            Minimum = 100,
+            Maximum = 599,
+            Value = model.HttpExpectedStatusMin ?? 200
+        };
+
+        var httpMaxBox = new NumberBox
+        {
+            Header = "Max status",
+            Minimum = 100,
+            Maximum = 599,
+            Value = model.HttpExpectedStatusMax ?? 399
+        };
+
+        var httpIgnoreTlsCheck = new CheckBox
+        {
+            Content = "Ignore TLS certificate errors (self-signed internal devices)",
+            IsChecked = model.HttpIgnoreTlsErrors
+        };
+
+        var grpcModeCombo = new ComboBox
+        {
+            Header = "gRPC mode",
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            ItemsSource = new[]
+            {
+                new GrpcModeOption("StarlinkDishy", "Starlink Dishy (SpaceX get_status — PoP latency)"),
+                new GrpcModeOption("HealthCheck", "Standard gRPC Health Check (grpc.health.v1)")
+            },
+            DisplayMemberPath = nameof(GrpcModeOption.Label),
+            SelectedIndex = string.Equals(model.GrpcMode, "HealthCheck", StringComparison.OrdinalIgnoreCase) ? 1 : 0
+        };
+
+        var grpcMethodBox = new TextBox
+        {
+            Header = "gRPC method path",
+            PlaceholderText = "/SpaceX.API.Device.Device/Handle",
+            Text = string.IsNullOrWhiteSpace(model.GrpcMethod) ? "/SpaceX.API.Device.Device/Handle" : model.GrpcMethod
+        };
+
+        var grpcServiceBox = new TextBox
+        {
+            Header = "Health check service name (optional)",
+            PlaceholderText = "Leave blank for overall server health",
+            Text = model.GrpcServiceName ?? string.Empty
+        };
+
+        var grpcUseTlsCheck = new CheckBox
+        {
+            Content = "Use TLS (HTTPS) — leave unchecked for Starlink Dishy plaintext HTTP/2",
+            IsChecked = model.GrpcUseTls
+        };
+
+        var grpcIgnoreTlsCheck = new CheckBox
+        {
+            Content = "Ignore TLS certificate errors",
+            IsChecked = model.GrpcIgnoreTlsErrors
+        };
+
+        var httpStatusRow = new Grid { ColumnSpacing = 10 };
+        httpStatusRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        httpStatusRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        Grid.SetColumn(httpMinBox, 0);
+        Grid.SetColumn(httpMaxBox, 1);
+        httpStatusRow.Children.Add(httpMinBox);
+        httpStatusRow.Children.Add(httpMaxBox);
+
+        var probeSpecificPanel = new StackPanel { Spacing = 10 };
+        probeSpecificPanel.Children.Add(portBox);
+        probeSpecificPanel.Children.Add(dnsQueryBox);
+        probeSpecificPanel.Children.Add(dnsRecordCombo);
+        probeSpecificPanel.Children.Add(snmpCommunityBox);
+        probeSpecificPanel.Children.Add(snmpOidBox);
+        probeSpecificPanel.Children.Add(httpMethodCombo);
+        probeSpecificPanel.Children.Add(httpStatusRow);
+        probeSpecificPanel.Children.Add(httpIgnoreTlsCheck);
+        probeSpecificPanel.Children.Add(grpcModeCombo);
+        probeSpecificPanel.Children.Add(grpcMethodBox);
+        probeSpecificPanel.Children.Add(grpcServiceBox);
+        probeSpecificPanel.Children.Add(grpcUseTlsCheck);
+        probeSpecificPanel.Children.Add(grpcIgnoreTlsCheck);
+
+        // Timing & thresholds row
+        var intervalBox = new NumberBox
+        {
+            Header = "Interval (s)",
+            Minimum = 1,
+            Maximum = 3600,
+            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact,
+            Value = model.IntervalSeconds
+        };
+
+        var timeoutBox = new NumberBox
+        {
+            Header = "Timeout (ms)",
+            Minimum = 250,
+            Maximum = 30000,
+            SmallChange = 250,
+            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact,
+            Value = model.TimeoutMs
+        };
+
+        var warnBox = new NumberBox
+        {
+            Header = "Warn > (ms)",
+            Minimum = 1,
+            Maximum = 60000,
+            SmallChange = 25,
+            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact,
+            Value = model.WarningThresholdMs
+        };
+
+        var timingRow = new Grid { ColumnSpacing = 10 };
+        timingRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        timingRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        timingRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        Grid.SetColumn(intervalBox, 0);
+        Grid.SetColumn(timeoutBox, 1);
+        Grid.SetColumn(warnBox, 2);
+        timingRow.Children.Add(intervalBox);
+        timingRow.Children.Add(timeoutBox);
+        timingRow.Children.Add(warnBox);
+
+        var enabledCheck = new CheckBox { Content = "Enabled for monitoring", IsChecked = model.IsEnabled };
+        var chartedCheck = new CheckBox { Content = "Show in chart stack", IsChecked = model.IsCharted };
+        var flagsRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16 };
+        flagsRow.Children.Add(enabledCheck);
+        flagsRow.Children.Add(chartedCheck);
+
+        var errorText = new TextBlock
+        {
+            Visibility = Visibility.Collapsed,
+            FontSize = 12,
+            Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(255, 217, 48, 37))
+        };
+
+        void UpdateVisibility(bool resetDefaultPort)
+        {
+            var selectedType = ((ProbeOption)probeCombo.SelectedItem).Type;
+            var needsPort = selectedType is ProbeType.Tcp or ProbeType.Dns or ProbeType.Ntp or ProbeType.SnmpV2c or ProbeType.Grpc;
+            portBox.Visibility = needsPort ? Visibility.Visible : Visibility.Collapsed;
+            if (resetDefaultPort && needsPort)
+            {
+                portBox.Value = ProbeTypeInfo.GetDefaultPort(selectedType) ?? 443;
+            }
+
+            dnsQueryBox.Visibility = selectedType == ProbeType.Dns ? Visibility.Visible : Visibility.Collapsed;
+            dnsRecordCombo.Visibility = selectedType == ProbeType.Dns ? Visibility.Visible : Visibility.Collapsed;
+
+            snmpCommunityBox.Visibility = selectedType == ProbeType.SnmpV2c ? Visibility.Visible : Visibility.Collapsed;
+            snmpOidBox.Visibility = selectedType == ProbeType.SnmpV2c ? Visibility.Visible : Visibility.Collapsed;
+
+            var isHttp = selectedType == ProbeType.Http;
+            httpMethodCombo.Visibility = isHttp ? Visibility.Visible : Visibility.Collapsed;
+            httpStatusRow.Visibility = isHttp ? Visibility.Visible : Visibility.Collapsed;
+            httpIgnoreTlsCheck.Visibility = isHttp ? Visibility.Visible : Visibility.Collapsed;
+
+            var isGrpc = selectedType == ProbeType.Grpc;
+            var isGrpcHealth = isGrpc && ((GrpcModeOption)grpcModeCombo.SelectedItem).Mode == "HealthCheck";
+            grpcModeCombo.Visibility = isGrpc ? Visibility.Visible : Visibility.Collapsed;
+            grpcMethodBox.Visibility = isGrpc ? Visibility.Visible : Visibility.Collapsed;
+            grpcServiceBox.Visibility = isGrpcHealth ? Visibility.Visible : Visibility.Collapsed;
+            grpcUseTlsCheck.Visibility = isGrpc ? Visibility.Visible : Visibility.Collapsed;
+            grpcIgnoreTlsCheck.Visibility = isGrpc && grpcUseTlsCheck.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+
+            if (resetDefaultPort && isGrpc && !isEdit && string.IsNullOrWhiteSpace(addressBox.Text))
+            {
+                addressBox.Text = "192.168.100.1";
+                if (string.IsNullOrWhiteSpace(displayNameBox.Text))
+                {
+                    displayNameBox.Text = "Starlink Dishy";
+                }
+            }
+
+            addressBox.Header = isHttp ? "Target URL" : "Host / IP address";
+            addressBox.PlaceholderText = selectedType switch
+            {
+                ProbeType.Http => "https://example.com/health",
+                ProbeType.Dns => "DNS server IP (e.g. 1.1.1.1)",
+                ProbeType.Ntp => "NTP server (e.g. time.windows.com)",
+                ProbeType.SnmpV2c => "Device IP (e.g. 192.168.1.1)",
+                ProbeType.Grpc => "Starlink Dishy IP (default 192.168.100.1)",
+                _ => "Hostname or IP (e.g. 8.8.8.8)"
+            };
+        }
+
+        UpdateVisibility(resetDefaultPort: false);
+        probeCombo.SelectionChanged += (_, _) => UpdateVisibility(resetDefaultPort: true);
+        grpcModeCombo.SelectionChanged += (_, _) =>
+        {
+            var mode = ((GrpcModeOption)grpcModeCombo.SelectedItem).Mode;
+            grpcMethodBox.Text = mode == "HealthCheck"
+                ? "/grpc.health.v1.Health/Check"
+                : "/SpaceX.API.Device.Device/Handle";
+            UpdateVisibility(resetDefaultPort: false);
+        };
+        grpcUseTlsCheck.Checked += (_, _) => UpdateVisibility(resetDefaultPort: false);
+        grpcUseTlsCheck.Unchecked += (_, _) => UpdateVisibility(resetDefaultPort: false);
+
+        var rootPanel = new StackPanel { Spacing = 10, MinWidth = 420 };
+        rootPanel.Children.Add(probeCombo);
+        rootPanel.Children.Add(addressBox);
+        rootPanel.Children.Add(displayNameBox);
+        rootPanel.Children.Add(probeSpecificPanel);
+        rootPanel.Children.Add(timingRow);
+        rootPanel.Children.Add(flagsRow);
+        rootPanel.Children.Add(errorText);
+
+        var dialog = new ContentDialog
+        {
+            Title = isEdit ? "Host Properties" : "Add Host",
+            Content = new ScrollViewer { Content = rootPanel, MaxHeight = 520 },
+            PrimaryButtonText = isEdit ? "Save" : "Add Host",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = xamlRoot
+        };
+
+        dialog.PrimaryButtonClick += (_, args) =>
+        {
+            if (string.IsNullOrWhiteSpace(addressBox.Text))
+            {
+                args.Cancel = true;
+                errorText.Text = "Please enter a hostname, IP address, or URL.";
+                errorText.Visibility = Visibility.Visible;
+                return;
+            }
+
+            errorText.Visibility = Visibility.Collapsed;
+        };
+
+        var result = await dialog.ShowAsync();
+        if (result != ContentDialogResult.Primary)
+        {
+            return null;
+        }
+
+        var chosenType = ((ProbeOption)probeCombo.SelectedItem).Type;
+        var addr = addressBox.Text.Trim();
+        var display = string.IsNullOrWhiteSpace(displayNameBox.Text) ? addr : displayNameBox.Text.Trim();
+
+        model.ProbeType = chosenType;
+        model.Address = addr;
+        model.DisplayName = display;
+        model.Port = chosenType is ProbeType.Tcp or ProbeType.Dns or ProbeType.Ntp or ProbeType.SnmpV2c or ProbeType.Grpc
+            ? (int)Math.Clamp(double.IsNaN(portBox.Value) ? (ProbeTypeInfo.GetDefaultPort(chosenType) ?? 443) : portBox.Value, 1, 65535)
+            : null;
+        model.QueryName = chosenType == ProbeType.Dns
+            ? (string.IsNullOrWhiteSpace(dnsQueryBox.Text) ? "example.com" : dnsQueryBox.Text.Trim())
+            : model.QueryName;
+        model.DnsRecordType = chosenType == ProbeType.Dns
+            ? (dnsRecordCombo.SelectedItem as string ?? "A")
+            : model.DnsRecordType;
+        model.SnmpCommunity = chosenType == ProbeType.SnmpV2c
+            ? (string.IsNullOrWhiteSpace(snmpCommunityBox.Text) ? "public" : snmpCommunityBox.Text.Trim())
+            : model.SnmpCommunity;
+        model.SnmpOid = chosenType == ProbeType.SnmpV2c
+            ? (string.IsNullOrWhiteSpace(snmpOidBox.Text) ? "1.3.6.1.2.1.1.3.0" : snmpOidBox.Text.Trim())
+            : model.SnmpOid;
+        model.HttpMethod = chosenType == ProbeType.Http
+            ? (httpMethodCombo.SelectedItem as string ?? "HEAD")
+            : model.HttpMethod;
+        model.HttpExpectedStatusMin = chosenType == ProbeType.Http
+            ? (int)Math.Clamp(double.IsNaN(httpMinBox.Value) ? 200 : httpMinBox.Value, 100, 599)
+            : model.HttpExpectedStatusMin;
+        model.HttpExpectedStatusMax = chosenType == ProbeType.Http
+            ? (int)Math.Clamp(double.IsNaN(httpMaxBox.Value) ? 399 : httpMaxBox.Value, 100, 599)
+            : model.HttpExpectedStatusMax;
+        model.HttpIgnoreTlsErrors = chosenType == ProbeType.Http && httpIgnoreTlsCheck.IsChecked == true;
+        if (chosenType == ProbeType.Grpc)
+        {
+            model.GrpcMode = ((GrpcModeOption)grpcModeCombo.SelectedItem).Mode;
+            model.GrpcMethod = string.IsNullOrWhiteSpace(grpcMethodBox.Text)
+                ? (model.GrpcMode == "HealthCheck" ? "/grpc.health.v1.Health/Check" : "/SpaceX.API.Device.Device/Handle")
+                : grpcMethodBox.Text.Trim();
+            model.GrpcServiceName = string.IsNullOrWhiteSpace(grpcServiceBox.Text) ? null : grpcServiceBox.Text.Trim();
+            model.GrpcUseTls = grpcUseTlsCheck.IsChecked == true;
+            model.GrpcIgnoreTlsErrors = model.GrpcUseTls && grpcIgnoreTlsCheck.IsChecked == true;
+        }
+        model.IntervalSeconds = (int)Math.Clamp(double.IsNaN(intervalBox.Value) ? defaults.DefaultIntervalSeconds : intervalBox.Value, 1, 3600);
+        model.TimeoutMs = (int)Math.Clamp(double.IsNaN(timeoutBox.Value) ? defaults.DefaultTimeoutMs : timeoutBox.Value, 250, 30000);
+        model.WarningThresholdMs = (int)Math.Clamp(double.IsNaN(warnBox.Value) ? defaults.DefaultWarningThresholdMs : warnBox.Value, 1, 60000);
+        model.IsEnabled = enabledCheck.IsChecked == true;
+        model.IsCharted = chartedCheck.IsChecked == true;
+
+        return model;
+    }
+
+    private sealed record ProbeOption(ProbeType Type, string Label);
+    private sealed record GrpcModeOption(string Mode, string Label);
+}

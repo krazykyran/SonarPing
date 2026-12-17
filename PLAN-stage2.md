@@ -15,7 +15,7 @@ Builds on Stage 0 (`PLAN-stage0.md`) and Stage 1 (`PLAN-stage1.md`), and takes U
 
 Stage 0/1 monitored a single host via ICMP inside a simple single-chart page. Stage 2 upgrades SonarPing into a **multi-host, multi-protocol network monitoring workbench**:
 
-- Monitor **multiple hosts** concurrently with **pluggable probe types** (ICMP, TCP port, DNS lookup, NTP query, SNMPv2c, HTTP/HTTPS)
+- Monitor **multiple hosts** concurrently with **pluggable probe types** (ICMP, TCP port, DNS lookup, NTP query, SNMPv2c, HTTP/HTTPS, gRPC with Starlink Dishy defaults)
 - **Workbench shell** inspired by *WinUI 3 Workflow Studio*: Menu Bar, Toolbar, resizable/collapsible **Hosts** explorer pane, synchronized **Multi-Chart** center stack, collapsible **Diagnostics** bottom pane, and **Status Bar**
 - **Clean storage separation**:
   - **JSON** (`%LocalAppData%\SonarPing\settings.json`) for app settings, layout state, and host workspace config (plus `File → Open / Save / Save As` for portable host-list profiles)
@@ -77,6 +77,7 @@ All probes implement a unified async contract (`Task<ProbeResult> ExecuteAsync(H
 | **NTP** | `&#xE823;` / `&#xE916;` (Clock) | SNTP UDP port `123` 48-byte request → reply RTT (and optional clock offset in `StatusText`) | NTP host + `Port` (default `123`) |
 | **SNMPv2c** | `&#xE977;` / `&#xE9D9;` (Network / Telemetry) | UDP port `161` SNMPv2c `GET` request → `GetResponse` RTT for a target OID (default `sysUpTime.0` `1.3.6.1.2.1.1.3.0`) | Hostname/IP + `Port` (default `161`) + `Community` (default `public`) + `Oid` (default `1.3.6.1.2.1.1.3.0`) |
 | **HTTP/S** | `&#xE774;` / `&#xEB41;` (Web / Link) | `HttpClient` `HEAD` or `GET` request → response headers TTFB RTT + HTTP status code validation (fresh connection / no cache) | URL (`https://...` or `http://...`), method (`HEAD`/`GET`, default `HEAD`), expected status range (default `200–399`), optional `IgnoreTlsErrors` |
+| **gRPC** | `&#xE958;` (Satellite / RPC) | Zero-dependency HTTP/2 gRPC probe. Defaults to **Starlink Dishy** (`192.168.100.1:9200` plaintext h2c, `/SpaceX.API.Device.Device/Handle` `get_status`) decoding `pop_ping_latency_ms`, `pop_ping_drop_rate`, and throughput; also supports standard `grpc.health.v1.Health/Check` | Host/IP (default `192.168.100.1`), `Port` (default `9200`), `GrpcMode` (`StarlinkDishy` / `HealthCheck`), `GrpcMethod`, optional `GrpcServiceName`, `GrpcUseTls`, `GrpcIgnoreTlsErrors` |
 
 > **Note on UDP probes:** Generic raw UDP port pings are intentionally omitted because UDP servers silently drop invalid packets (making healthy open ports look like timeouts). Protocol-specific UDP probes (**DNS**, **NTP**, **SNMPv2c**) send valid protocol requests that always elicit a deterministic reply. Minimal raw UDP packets also avoid OS DNS cache hits and extra NuGet dependencies. *(SNMPv3 with USM auth/privacy stays deferred to a later stage.)*
 
@@ -87,14 +88,15 @@ All probes implement a unified async contract (`Task<ProbeResult> ExecuteAsync(H
 - Each host has a stable `Guid Id` (so renaming a host or changing display labels doesn't orphan its SQLite history), plus:
   - `DisplayName` (defaults to hostname)
   - `Address` (hostname or IP)
-  - `ProbeType` (`Icmp`, `Tcp`, `Dns`, `Ntp`, `SnmpV2c`, `Http`)
-  - `Port` (`int?`, used by TCP / NTP / DNS / SNMPv2c)
+  - `ProbeType` (`Icmp`, `Tcp`, `Dns`, `Ntp`, `SnmpV2c`, `Http`, `Grpc`)
+  - `Port` (`int?`, used by TCP / NTP / DNS / SNMPv2c / gRPC)
   - `QueryName` (`string?`, used by DNS)
   - `SnmpCommunity` (`string?`, default `"public"`, used by SNMPv2c)
   - `SnmpOid` (`string?`, default `"1.3.6.1.2.1.1.3.0"`, used by SNMPv2c)
   - `HttpMethod` (`string?`, `"HEAD"` / `"GET"`, default `"HEAD"`, used by HTTP/S; `Address` holds the full URL or host)
   - `HttpExpectedStatusMin` / `HttpExpectedStatusMax` (`int?`, default `200`–`399`)
   - `HttpIgnoreTlsErrors` (`bool`, default `false` — useful for internal routers/switches with self-signed certs)
+  - `GrpcMode` (`string?`, `"StarlinkDishy"` / `"HealthCheck"`, default `"StarlinkDishy"`), `GrpcMethod` (default `"/SpaceX.API.Device.Device/Handle"`), `GrpcServiceName`, `GrpcUseTls` (default `false` for Dishy h2c), `GrpcIgnoreTlsErrors`
   - `IntervalSeconds` (default `5`)
   - `TimeoutMs` (default `3000`)
   - `WarningThresholdMs` (default `200`, falls back to app default)
@@ -120,7 +122,7 @@ Inspired by Workflow Studio's Components pane (resizable via `PaneSplitter`, col
   - **Collapse button** (`&#xE76B;`) — collapses the left pane (`IsLeftPaneVisible = false`)
 - **Optional search/filter box** directly beneath the header (same pattern as Workflow Studio)
 - **Custom `ListView` item template** (per host):
-  - **Left:** 28×28 rounded badge containing the **ping-type glyph** (ICMP / TCP / DNS / NTP / SNMPv2c / HTTP/S)
+  - **Left:** 28×28 rounded badge containing the **ping-type glyph** (ICMP / TCP / DNS / NTP / SNMPv2c / HTTP/S / gRPC)
   - **Middle (stacked):**
     - Row 1: **Hostname / Display name** (large/prominent font, e.g. `14px` SemiBold)
     - Row 2: **IP address** (small secondary font, e.g. `11px`, monospace — shows resolved IP, plus `:port` / probe tag when helpful)
@@ -205,7 +207,7 @@ Compact Fluent strip (`ToolbarButtonStyle`, 30px height) right below the Menu Ba
   - **Each chart card contains:**
     - Compact header bar:
       - **Selection checkbox** (or clickable card border highlight) — marks this chart as selected for Export
-      - Status dot + Hostname + probe type pill (`ICMP`, `TCP:443`, `DNS`, `NTP`, `SNMPv2c`, `HTTP/S`) + resolved IP + live `min / avg / max` for the visible window
+      - Status dot + Hostname + probe type pill (`ICMP`, `TCP:443`, `DNS`, `NTP`, `SNMPv2c`, `HTTP/S`, `gRPC:9200`) + resolved IP + live `min / avg / max` for the visible window
       - Unpin/hide chart button (`×`)
     - ScottPlot `WinUIPlot` using the existing Stage 0/1 visual language:
       - UTC OADate coordinates + `LocalTimeFromUtcTickGenerator` local-time bottom ticks
@@ -263,7 +265,7 @@ Strictly **two tables** — no `settings` table:
    - `timestamp_utc` (`TEXT NOT NULL`)
    - `host_id` (`TEXT NOT NULL`) — GUID string linking to `HostConfig.Id`
    - `host` (`TEXT NOT NULL`) — hostname snapshot at sample time
-   - `probe_type` (`TEXT NOT NULL`) — `Icmp` | `Tcp` | `Dns` | `Ntp` | `SnmpV2c` | `Http`
+   - `probe_type` (`TEXT NOT NULL`) — `Icmp` | `Tcp` | `Dns` | `Ntp` | `SnmpV2c` | `Http` | `Grpc`
    - `resolved_ip` (`TEXT NULL`)
    - `success` (`INTEGER NOT NULL`)
    - `rtt_ms` (`INTEGER NULL`)
@@ -297,7 +299,7 @@ flowchart LR
   MainVM --> Tray[TrayService]
   MainVM --> Export[ExportService]
 
-  Coord --> Probes[Icmp / Tcp / Dns / Ntp / SnmpV2c / Http Probes]
+  Coord --> Probes[Icmp / Tcp / Dns / Ntp / SnmpV2c / Http / Grpc Probes]
   Coord --> Detectors[Per-Host EventDetector]
   Coord --> Db[(SQLite: ping_samples + diagnostics)]
   DiagVM --> Db
@@ -320,7 +322,7 @@ Patterns to adopt from `WinUI3-WorkflowStudio`:
 | # | Phase | Deliverables |
 |---|-------|--------------|
 | 1 | **Storage & Models** | `HostConfig`, `ProbeType`, `AppSettings` JSON model + `JsonSettingsService` (with Stage-1 SQLite migration); SQLite v2 schema (`ping_samples` + `diagnostics`, drop `settings`) |
-| 2 | **Probe Engine** | `IProbe` + `IcmpProbe`, `TcpProbe`, `DnsProbe`, `NtpProbe`, `SnmpV2cProbe`, `HttpProbe`; per-host `MonitorCoordinator` & `EventDetector` emitting `Connected` / `Outage` / `Recovery` / `HighLatency` |
+| 2 | **Probe Engine** | `IProbe` + `IcmpProbe`, `TcpProbe`, `DnsProbe`, `NtpProbe`, `SnmpV2cProbe`, `HttpProbe`, `GrpcProbe`; per-host `MonitorCoordinator` & `EventDetector` emitting `Connected` / `Outage` / `Recovery` / `HighLatency` |
 | 3 | **Workbench Shell** | `PaneSplitter`, Menu Bar (`File`/`View`/`Help`), Toolbar, Status Bar, Theme switching, Layout persistence |
 | 4 | **Collapsible Hosts Pane** | Custom `ListView` template (glyph, hostname, IP, min/avg/max, status dot, chart toggle), `+` Add Host dialog, Host Properties dialog, context menu |
 | 5 | **Synchronized Multi-Chart Stack** | `ChartTimelineCoordinator`, `HostChartViewModel` stack (default height, synced pan/zoom/Live, per-chart Y auto-fit, card selection) |

@@ -1,3 +1,6 @@
+using System.Globalization;
+using System.Text;
+using Microsoft.Data.Sqlite;
 using SonarPing.Models;
 
 namespace SonarPing.Data;
@@ -16,11 +19,14 @@ public sealed class SampleRepository
             {
                 cmd.CommandText =
                     """
-                    INSERT INTO ping_samples(timestamp_utc, host, success, rtt_ms, status_text)
-                    VALUES ($ts, $host, $success, $rtt, $status);
+                    INSERT INTO ping_samples(timestamp_utc, host_id, host, probe_type, resolved_ip, success, rtt_ms, status_text)
+                    VALUES ($ts, $hostId, $host, $probeType, $resolvedIp, $success, $rtt, $status);
                     """;
                 cmd.Parameters.AddWithValue("$ts", sample.TimestampUtc.UtcDateTime.ToString("o"));
+                cmd.Parameters.AddWithValue("$hostId", sample.HostId);
                 cmd.Parameters.AddWithValue("$host", sample.Host);
+                cmd.Parameters.AddWithValue("$probeType", sample.ProbeType.ToString());
+                cmd.Parameters.AddWithValue("$resolvedIp", string.IsNullOrWhiteSpace(sample.ResolvedIp) ? DBNull.Value : sample.ResolvedIp);
                 cmd.Parameters.AddWithValue("$success", sample.Success ? 1 : 0);
                 cmd.Parameters.AddWithValue("$rtt", sample.RttMs is null ? DBNull.Value : sample.RttMs.Value);
                 cmd.Parameters.AddWithValue("$status", sample.StatusText);
@@ -35,16 +41,64 @@ public sealed class SampleRepository
         });
     }
 
-    public IReadOnlyList<PingSample> GetInRange(DateTimeOffset fromUtc, DateTimeOffset toUtc)
+    public IReadOnlyList<PingSample> GetInRange(string hostId, DateTimeOffset fromUtc, DateTimeOffset toUtc)
     {
         return _db.Run(connection =>
         {
             using var cmd = connection.CreateCommand();
             cmd.CommandText =
                 """
-                SELECT id, timestamp_utc, host, success, rtt_ms, status_text
+                SELECT id, timestamp_utc, host_id, host, probe_type, resolved_ip, success, rtt_ms, status_text
                 FROM ping_samples
-                WHERE timestamp_utc >= $from AND timestamp_utc <= $to
+                WHERE host_id = $hostId AND timestamp_utc >= $from AND timestamp_utc <= $to
+                ORDER BY timestamp_utc ASC;
+                """;
+            cmd.Parameters.AddWithValue("$hostId", hostId);
+            cmd.Parameters.AddWithValue("$from", fromUtc.UtcDateTime.ToString("o"));
+            cmd.Parameters.AddWithValue("$to", toUtc.UtcDateTime.ToString("o"));
+
+            var list = new List<PingSample>();
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+            {
+                list.Add(ReadSample(reader));
+            }
+
+            return list;
+        });
+    }
+
+    public IReadOnlyList<PingSample> GetInRangeForHosts(
+        IReadOnlyList<string> hostIds,
+        DateTimeOffset fromUtc,
+        DateTimeOffset toUtc)
+    {
+        if (hostIds.Count == 0)
+        {
+            return Array.Empty<PingSample>();
+        }
+
+        return _db.Run(connection =>
+        {
+            using var cmd = connection.CreateCommand();
+            var placeholders = new StringBuilder();
+            for (var i = 0; i < hostIds.Count; i++)
+            {
+                if (i > 0)
+                {
+                    placeholders.Append(", ");
+                }
+
+                var paramName = $"$h{i}";
+                placeholders.Append(paramName);
+                cmd.Parameters.AddWithValue(paramName, hostIds[i]);
+            }
+
+            cmd.CommandText =
+                $"""
+                SELECT id, timestamp_utc, host_id, host, probe_type, resolved_ip, success, rtt_ms, status_text
+                FROM ping_samples
+                WHERE host_id IN ({placeholders}) AND timestamp_utc >= $from AND timestamp_utc <= $to
                 ORDER BY timestamp_utc ASC;
                 """;
             cmd.Parameters.AddWithValue("$from", fromUtc.UtcDateTime.ToString("o"));
@@ -61,18 +115,21 @@ public sealed class SampleRepository
         });
     }
 
-    public IReadOnlyList<PingSample> GetRecent(int limit)
+    public IReadOnlyList<PingSample> GetRecentForHost(string hostId, DateTimeOffset sinceUtc, int limit = 240)
     {
         return _db.Run(connection =>
         {
             using var cmd = connection.CreateCommand();
             cmd.CommandText =
                 """
-                SELECT id, timestamp_utc, host, success, rtt_ms, status_text
+                SELECT id, timestamp_utc, host_id, host, probe_type, resolved_ip, success, rtt_ms, status_text
                 FROM ping_samples
+                WHERE host_id = $hostId AND timestamp_utc >= $since
                 ORDER BY timestamp_utc DESC
                 LIMIT $limit;
                 """;
+            cmd.Parameters.AddWithValue("$hostId", hostId);
+            cmd.Parameters.AddWithValue("$since", sinceUtc.UtcDateTime.ToString("o"));
             cmd.Parameters.AddWithValue("$limit", limit);
 
             var list = new List<PingSample>();
@@ -87,16 +144,47 @@ public sealed class SampleRepository
         });
     }
 
-    private static PingSample ReadSample(Microsoft.Data.Sqlite.SqliteDataReader reader)
+    /// <summary>
+    /// Links any Stage 1 samples that have an empty host_id to the migrated initial host.
+    /// </summary>
+    public void BackfillLegacyHostId(string hostId)
     {
+        _db.Run(connection =>
+        {
+            using var cmd = connection.CreateCommand();
+            cmd.CommandText =
+                """
+                UPDATE ping_samples
+                SET host_id = $hostId
+                WHERE host_id = '';
+
+                UPDATE diagnostics
+                SET host_id = $hostId
+                WHERE (host_id IS NULL OR host_id = '') AND hostname <> 'App';
+                """;
+            cmd.Parameters.AddWithValue("$hostId", hostId);
+            cmd.ExecuteNonQuery();
+        });
+    }
+
+    private static PingSample ReadSample(SqliteDataReader reader)
+    {
+        var probeStr = reader.GetString(4);
+        var probeType = Enum.TryParse<ProbeType>(probeStr, ignoreCase: true, out var parsed)
+            ? parsed
+            : ProbeType.Icmp;
+
         return new PingSample
         {
             Id = reader.GetInt64(0),
-            TimestampUtc = DateTimeOffset.Parse(reader.GetString(1), null, System.Globalization.DateTimeStyles.RoundtripKind),
-            Host = reader.GetString(2),
-            Success = reader.GetInt64(3) == 1,
-            RttMs = reader.IsDBNull(4) ? null : reader.GetInt64(4),
-            StatusText = reader.GetString(5)
+            TimestampUtc = DateTimeOffset.Parse(reader.GetString(1), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind),
+            HostId = reader.GetString(2),
+            Host = reader.GetString(3),
+            ProbeType = probeType,
+            ResolvedIp = reader.IsDBNull(5) ? null : reader.GetString(5),
+            Success = reader.GetInt64(6) == 1,
+            RttMs = reader.IsDBNull(7) ? null : reader.GetInt64(7),
+            StatusText = reader.GetString(8)
         };
     }
 }
