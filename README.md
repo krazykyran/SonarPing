@@ -15,7 +15,7 @@ WinUI 3 desktop app that pings a single host every 5 seconds, stores results in 
 ## Requirements
 
 - Windows 10 version 1809+ (build 17763) or later
-- [.NET 11 SDK](https://dotnet.microsoft.com/download)
+- [.NET 10 SDK](https://dotnet.microsoft.com/download) (pinned via `global.json` to 10.0.405)
 - Windows App SDK (pulled by the project)
 
 ## Build & run
