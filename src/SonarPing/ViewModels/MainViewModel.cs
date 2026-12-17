@@ -1,99 +1,195 @@
+using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using SonarPing.Data;
 using SonarPing.Models;
 using SonarPing.Services;
 using Windows.Storage.Pickers;
+using Windows.UI;
 using WinRT.Interop;
 
 namespace SonarPing.ViewModels;
 
-public partial class MainViewModel : ObservableObject, IAsyncDisposable
+public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 {
-    private readonly SettingsRepository _settingsRepo;
+    private static readonly SolidColorBrush RunningGoodBrush = new(Color.FromArgb(255, 16, 124, 16));
+    private static readonly SolidColorBrush RunningWarnBrush = new(Color.FromArgb(255, 224, 159, 36));
+    private static readonly SolidColorBrush StoppedBrush = new(Color.FromArgb(255, 138, 138, 138));
+
+    private readonly SqliteDb _db;
+    private readonly JsonSettingsService _settingsService;
     private readonly SampleRepository _samples;
-    private readonly PingService _pingService;
+    private readonly DiagnosticsRepository _diagnosticsRepo;
+    private readonly MonitorCoordinator _coordinator;
     private readonly ExportService _export;
     private readonly NotificationService _notifications;
     private readonly TrayService _tray;
     private readonly DispatcherQueue _dispatcher;
+    private readonly Dictionary<Guid, HostViewModel> _hostLookup = new();
+    private readonly Dictionary<Guid, HostChartViewModel> _chartLookup = new();
+    private readonly DispatcherQueueTimer _statusTimer;
+
     private Window? _window;
     private bool _disposed;
+    private bool _suppressPersistence;
 
-    [ObservableProperty]
-    private string _host = "8.8.8.8";
+    public ObservableCollection<HostViewModel> Hosts { get; } = new();
+    public ObservableCollection<HostViewModel> FilteredHosts { get; } = new();
+    public ObservableCollection<HostChartViewModel> ChartCards { get; } = new();
 
-    [ObservableProperty]
-    private bool _isRunning;
-
-    [ObservableProperty]
-    private string _statusText = "Stopped";
-
-    [ObservableProperty]
-    private bool _minimizeToTray = true;
-
-    [ObservableProperty]
-    private bool _closeToTray = true;
-
-    [ObservableProperty]
-    private bool _notifyOnOutage = true;
-
-    [ObservableProperty]
-    private bool _notifyOnRecovery = true;
-
-    [ObservableProperty]
-    private bool _isExporting;
-
+    public ChartTimelineCoordinator Timeline { get; }
     public DiagnosticsViewModel Diagnostics { get; }
-
-    /// <summary>Extract-ready sink — apps can log without touching the pane VM.</summary>
     public IDiagnosticsSink DiagnosticsSink => Diagnostics;
 
-    public ChartViewModel Chart { get; }
+    public string DataFolderPath => _db.DataFolder;
+    public string SettingsFilePath => _settingsService.SettingsFilePath;
+    public string DatabaseFilePath => _db.DatabaseFilePath;
+    public AppSettings CurrentSettings => _settingsService.Current;
+
+    [ObservableProperty]
+    public partial bool IsRunning { get; set; }
+
+    [ObservableProperty]
+    public partial string StatusText { get; set; }
+
+    [ObservableProperty]
+    public partial string HostSearchText { get; set; }
+
+    [ObservableProperty]
+    public partial HostViewModel? SelectedHost { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsExporting { get; set; }
+
+    // Workbench layout properties
+    [ObservableProperty]
+    public partial bool IsLeftPaneVisible { get; set; }
+
+    [ObservableProperty]
+    public partial double LeftPaneWidth { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsDiagnosticsPaneVisible { get; set; }
+
+    [ObservableProperty]
+    public partial double DiagnosticsPaneHeight { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsToolbarVisible { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsStatusBarVisible { get; set; }
+
+    [ObservableProperty]
+    public partial double DefaultChartHeight { get; set; }
+
+    [ObservableProperty]
+    public partial string AppTheme { get; set; }
+
+    // Workspace state
+    [ObservableProperty]
+    public partial string? ActiveWorkspacePath { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsWorkspaceDirty { get; set; }
+
+    // Status bar metrics
+    [ObservableProperty]
+    public partial string HostSummaryText { get; set; }
+
+    [ObservableProperty]
+    public partial string DbSizeText { get; set; }
+
+    [ObservableProperty]
+    public partial SolidColorBrush StatusDotBrush { get; set; }
+
+    public string StartStopLabel => IsRunning ? "Stop All" : "Start All";
+    public string StartStopGlyph => IsRunning ? "\uE71A" : "\uE768";
+    public bool HasChartCards => ChartCards.Count > 0;
+    public bool HasNoChartCards => ChartCards.Count == 0;
+    public int HostCount => Hosts.Count;
+
+    public string WorkspaceLabel
+    {
+        get
+        {
+            var name = string.IsNullOrWhiteSpace(ActiveWorkspacePath)
+                ? "default"
+                : Path.GetFileName(ActiveWorkspacePath);
+            return IsWorkspaceDirty ? $"{name} *" : name;
+        }
+    }
+
+    public string ExportButtonLabel
+    {
+        get
+        {
+            var selected = ChartCards.Count(c => c.Host.IsSelectedForExport);
+            return selected > 0 ? $"Export ({selected})…" : "Export…";
+        }
+    }
+
+    public event EventHandler<string>? ThemeRequested;
 
     public MainViewModel(
-        SettingsRepository settingsRepo,
+        SqliteDb db,
+        JsonSettingsService settingsService,
         SampleRepository samples,
-        PingService pingService,
-        ChartViewModel chart,
+        DiagnosticsRepository diagnosticsRepo,
+        MonitorCoordinator coordinator,
+        ChartTimelineCoordinator timeline,
         ExportService export,
         NotificationService notifications,
         TrayService tray,
         DispatcherQueue dispatcher)
     {
-        _settingsRepo = settingsRepo;
+        _db = db;
+        _settingsService = settingsService;
         _samples = samples;
-        _pingService = pingService;
-        Chart = chart;
+        _diagnosticsRepo = diagnosticsRepo;
+        _coordinator = coordinator;
+        Timeline = timeline;
         _export = export;
         _notifications = notifications;
         _tray = tray;
         _dispatcher = dispatcher;
-        Diagnostics = new DiagnosticsViewModel();
 
-        var settings = _settingsRepo.Load();
-        Host = settings.Host;
-        MinimizeToTray = settings.MinimizeToTray;
-        CloseToTray = settings.CloseToTray;
-        NotifyOnOutage = settings.NotifyOnOutage;
-        NotifyOnRecovery = settings.NotifyOnRecovery;
-        _pingService.ApplySettings(settings);
+        // Suppress settings persistence while initializing observable property defaults
+        // before LoadSettingsIntoViewModel populates Hosts and layout from settings.json.
+        _suppressPersistence = true;
+        StatusText = "Stopped";
+        HostSearchText = string.Empty;
+        IsLeftPaneVisible = true;
+        LeftPaneWidth = 280;
+        IsDiagnosticsPaneVisible = true;
+        DiagnosticsPaneHeight = 210;
+        IsToolbarVisible = true;
+        IsStatusBarVisible = true;
+        DefaultChartHeight = 220;
+        AppTheme = "System";
+        HostSummaryText = "0 hosts";
+        DbSizeText = "DB: 0 KB";
+        StatusDotBrush = StoppedBrush;
 
-        foreach (var sample in _samples.GetRecent(100))
-        {
-            Diagnostics.AddEntry(FromSample(sample));
-        }
+        Diagnostics = new DiagnosticsViewModel(diagnosticsRepo);
 
-        Chart.FollowLiveEdge();
+        LoadSettingsIntoViewModel(_settingsService.Current);
+        Diagnostics.LoadRecent(200);
 
-        _pingService.SampleRecorded += OnSampleRecorded;
-        _pingService.EventRecorded += OnEventRecorded;
+        _coordinator.SampleRecorded += OnSampleRecorded;
+        _coordinator.DiagnosticRecorded += OnDiagnosticRecorded;
 
-        // Start immediately; user stops only when changing host (or pausing).
-        StartMonitoring();
+        _statusTimer = _dispatcher.CreateTimer();
+        _statusTimer.Interval = TimeSpan.FromSeconds(10);
+        _statusTimer.Tick += (_, _) => RefreshStatusMetrics();
+        _statusTimer.Start();
+
+        RefreshStatusMetrics();
+        StartAllMonitoring();
     }
 
     public void AttachWindow(Window window)
@@ -105,156 +201,594 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
             _tray.JumpToTimeRequested += OnTrayJumpToTime;
         }
 
-        ExportViewportCommand.NotifyCanExecuteChanged();
+        ThemeRequested?.Invoke(this, AppTheme);
+        ExportSelectedChartsCommand.NotifyCanExecuteChanged();
     }
 
-    private void OnTrayJumpToTime(object? sender, DateTimeOffset timestampUtc)
+    private void LoadSettingsIntoViewModel(AppSettings settings)
     {
-        _dispatcher.TryEnqueue(() => Chart.CenterOn(timestampUtc));
+        _suppressPersistence = true;
+        try
+        {
+            AppTheme = settings.AppTheme;
+            IsLeftPaneVisible = settings.IsLeftPaneVisible;
+            LeftPaneWidth = settings.LeftPaneWidth;
+            IsDiagnosticsPaneVisible = settings.IsDiagnosticsPaneVisible;
+            DiagnosticsPaneHeight = settings.DiagnosticsPaneHeight;
+            IsToolbarVisible = settings.IsToolbarVisible;
+            IsStatusBarVisible = settings.IsStatusBarVisible;
+            DefaultChartHeight = settings.DefaultChartHeight;
+            ActiveWorkspacePath = settings.ActiveWorkspacePath;
+
+            RebuildHosts(settings.Hosts);
+        }
+        finally
+        {
+            _suppressPersistence = false;
+        }
+    }
+
+    private void RebuildHosts(IEnumerable<HostConfig> configs)
+    {
+        foreach (var card in ChartCards)
+        {
+            card.Dispose();
+        }
+
+        ChartCards.Clear();
+        _chartLookup.Clear();
+        foreach (var h in Hosts)
+        {
+            h.ChartToggled -= OnHostChartToggled;
+            h.PropertyChanged -= OnHostPropertyChanged;
+        }
+
+        Hosts.Clear();
+        _hostLookup.Clear();
+
+        var sinceUtc = DateTimeOffset.UtcNow - TimeSpan.FromMinutes(10);
+        foreach (var cfg in configs)
+        {
+            AddHostInternal(cfg.Clone(), seedFromDb: true, sinceUtc);
+        }
+
+        SelectedHost = Hosts.FirstOrDefault();
+        RefreshFilteredHosts();
+        SyncChartCards();
+        OnPropertyChanged(nameof(HostCount));
+        RefreshStatusMetrics();
+    }
+
+    private HostViewModel AddHostInternal(HostConfig config, bool seedFromDb, DateTimeOffset? sinceUtc = null)
+    {
+        JsonSettingsService.NormalizeHost(config, _settingsService.Current);
+        var vm = new HostViewModel(config);
+        vm.ChartToggled += OnHostChartToggled;
+        vm.PropertyChanged += OnHostPropertyChanged;
+
+        if (seedFromDb)
+        {
+            var recent = _samples.GetRecentForHost(vm.IdString, sinceUtc ?? DateTimeOffset.UtcNow - TimeSpan.FromMinutes(10));
+            vm.SeedRecentSamples(recent);
+        }
+
+        Hosts.Add(vm);
+        _hostLookup[vm.Id] = vm;
+        return vm;
+    }
+
+    private void OnHostChartToggled(object? sender, HostViewModel host)
+    {
+        SyncChartCards();
+        MarkDirtyAndSaveSettings();
+    }
+
+    private void OnHostPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(HostViewModel.IsSelectedForExport))
+        {
+            OnPropertyChanged(nameof(ExportButtonLabel));
+        }
+        else if (e.PropertyName is nameof(HostViewModel.HealthState) or nameof(HostViewModel.IsEnabled))
+        {
+            RefreshStatusMetrics();
+        }
+    }
+
+    private void SyncChartCards()
+    {
+        var desiredIds = Hosts.Where(h => h.IsCharted).Select(h => h.Id).ToHashSet();
+
+        // Remove unpinned charts
+        for (var i = ChartCards.Count - 1; i >= 0; i--)
+        {
+            var card = ChartCards[i];
+            if (!desiredIds.Contains(card.Host.Id))
+            {
+                card.Dispose();
+                _chartLookup.Remove(card.Host.Id);
+                ChartCards.RemoveAt(i);
+            }
+        }
+
+        // Add or reorder charts to match Hosts order
+        var targetIndex = 0;
+        foreach (var host in Hosts)
+        {
+            if (!host.IsCharted)
+            {
+                continue;
+            }
+
+            if (!_chartLookup.TryGetValue(host.Id, out var card))
+            {
+                card = new HostChartViewModel(host, _samples, _diagnosticsRepo, Timeline, DefaultChartHeight);
+                _chartLookup[host.Id] = card;
+                ChartCards.Insert(targetIndex, card);
+            }
+            else
+            {
+                var currentIndex = ChartCards.IndexOf(card);
+                if (currentIndex >= 0 && currentIndex != targetIndex)
+                {
+                    ChartCards.Move(currentIndex, targetIndex);
+                }
+            }
+
+            targetIndex++;
+        }
+
+        OnPropertyChanged(nameof(HasChartCards));
+        OnPropertyChanged(nameof(HasNoChartCards));
+        OnPropertyChanged(nameof(ExportButtonLabel));
+        ExportSelectedChartsCommand.NotifyCanExecuteChanged();
+        RefreshStatusMetrics();
+    }
+
+    private void RefreshFilteredHosts()
+    {
+        var query = HostSearchText.Trim();
+        FilteredHosts.Clear();
+        foreach (var host in Hosts)
+        {
+            if (string.IsNullOrEmpty(query)
+                || host.DisplayName.Contains(query, StringComparison.OrdinalIgnoreCase)
+                || host.Address.Contains(query, StringComparison.OrdinalIgnoreCase)
+                || host.ResolvedIp.Contains(query, StringComparison.OrdinalIgnoreCase)
+                || host.ProbeTag.Contains(query, StringComparison.OrdinalIgnoreCase))
+            {
+                FilteredHosts.Add(host);
+            }
+        }
     }
 
     private void OnSampleRecorded(object? sender, PingSample sample)
     {
         _dispatcher.TryEnqueue(() =>
         {
-            DiagnosticsSink.Add(
-                sample.Success ? DiagnosticSeverity.Info : DiagnosticSeverity.Error,
-                sample.StatusText,
-                sample.TimestampUtc);
-            Chart.OnSample(sample);
+            if (_disposed || !Guid.TryParse(sample.HostId, out var hostGuid))
+            {
+                return;
+            }
 
-            var lossLeft = _pingService.SimulatedLossRemaining;
-            var latencyLeft = _pingService.SimulatedLatencyRemaining;
-            if (lossLeft > 0)
+            if (_hostLookup.TryGetValue(hostGuid, out var hostVm))
             {
-                StatusText = $"Simulating loss — {lossLeft} ping(s) left";
+                hostVm.OnSample(sample);
             }
-            else if (latencyLeft > 0)
+
+            if (_chartLookup.TryGetValue(hostGuid, out var chartVm))
             {
-                StatusText = $"Simulating latency 2× — {latencyLeft} ping(s) left";
+                chartVm.OnNewSample();
             }
-            else if (sample.StatusText.Contains("(simulated", StringComparison.Ordinal)
-                     && IsRunning)
-            {
-                var settings = _settingsRepo.Load();
-                StatusText = $"Pinging {Host} every {settings.IntervalSeconds}s";
-            }
+
+            RefreshStatusMetrics();
         });
     }
 
-    private void OnEventRecorded(object? sender, PingEvent evt)
+    private void OnDiagnosticRecorded(object? sender, DiagnosticEntry entry)
     {
         _dispatcher.TryEnqueue(() =>
         {
-            var severity = evt.Severity switch
+            if (_disposed)
             {
-                EventSeverity.Critical => DiagnosticSeverity.Error,
-                EventSeverity.Warning => DiagnosticSeverity.Warning,
-                _ => DiagnosticSeverity.Info
-            };
+                return;
+            }
 
-            DiagnosticsSink.Add(severity, evt.Message, evt.TimestampUtc);
+            Diagnostics.AddEntry(entry);
 
             if (!IsRunning)
             {
                 return;
             }
 
-            if (evt.Kind == EventKind.Outage)
+            if (entry.Kind == DiagnosticKind.Outage)
             {
-                _tray.RememberAlert(evt.TimestampUtc);
-                _notifications.ShowOutage(evt);
+                _tray.RememberAlert(entry.Timestamp);
+                _notifications.ShowOutage(entry);
             }
-            else if (evt.Kind == EventKind.Recovery)
+            else if (entry.Kind == DiagnosticKind.Recovery)
             {
-                _tray.RememberAlert(evt.TimestampUtc);
-                _notifications.ShowRecovery(evt);
+                _tray.RememberAlert(entry.Timestamp);
+                _notifications.ShowRecovery(entry);
             }
         });
     }
 
-    public void JumpToDiagnostic(DiagnosticEntry entry)
+    private void OnTrayJumpToTime(object? sender, DateTimeOffset timestampUtc)
     {
-        Chart.CenterOn(entry.Timestamp.ToUniversalTime());
+        _dispatcher.TryEnqueue(() => Timeline.CenterOn(timestampUtc));
     }
 
+    public void JumpToDiagnostic(DiagnosticEntry entry)
+    {
+        if (!string.IsNullOrWhiteSpace(entry.HostId)
+            && Guid.TryParse(entry.HostId, out var hostId)
+            && _hostLookup.TryGetValue(hostId, out var host))
+        {
+            SelectedHost = host;
+            if (!host.IsCharted)
+            {
+                host.IsCharted = true;
+            }
+        }
+
+        Timeline.CenterOn(entry.Timestamp.ToUniversalTime());
+    }
+
+    public async Task AddHostAsync(HostConfig config)
+    {
+        var vm = AddHostInternal(config, seedFromDb: false);
+        SelectedHost = vm;
+        RefreshFilteredHosts();
+        SyncChartCards();
+        OnPropertyChanged(nameof(HostCount));
+        MarkDirtyAndSaveSettings();
+
+        DiagnosticsSink.Add(
+            DiagnosticSeverity.Info,
+            vm.DisplayName,
+            $"Host added ({vm.ProbeTag} · {vm.Address})",
+            DiagnosticKind.System,
+            vm.IdString);
+
+        if (IsRunning && vm.IsEnabled)
+        {
+            await _coordinator.SyncHostAsync(vm.Config);
+        }
+
+        RefreshStatusMetrics();
+    }
+
+    public async Task UpdateHostAsync(HostViewModel hostVm, HostConfig updated)
+    {
+        updated.Id = hostVm.Id;
+        JsonSettingsService.NormalizeHost(updated, _settingsService.Current);
+        hostVm.UpdateConfig(updated);
+        RefreshFilteredHosts();
+        SyncChartCards();
+        MarkDirtyAndSaveSettings();
+
+        if (_chartLookup.TryGetValue(hostVm.Id, out var chart))
+        {
+            chart.RefreshPlotSafe();
+        }
+
+        await _coordinator.SyncHostAsync(hostVm.Config);
+        RefreshStatusMetrics();
+    }
+
+    public async Task RemoveHostAsync(HostViewModel hostVm)
+    {
+        await _coordinator.RemoveHostAsync(hostVm.Id);
+
+        hostVm.ChartToggled -= OnHostChartToggled;
+        hostVm.PropertyChanged -= OnHostPropertyChanged;
+        Hosts.Remove(hostVm);
+        _hostLookup.Remove(hostVm.Id);
+
+        if (SelectedHost == hostVm)
+        {
+            SelectedHost = Hosts.FirstOrDefault();
+        }
+
+        RefreshFilteredHosts();
+        SyncChartCards();
+        OnPropertyChanged(nameof(HostCount));
+        MarkDirtyAndSaveSettings();
+
+        DiagnosticsSink.Add(
+            DiagnosticSeverity.Info,
+            hostVm.DisplayName,
+            "Host removed",
+            DiagnosticKind.System,
+            hostVm.IdString);
+
+        RefreshStatusMetrics();
+    }
+
+    public async Task ToggleHostEnabledAsync(HostViewModel hostVm)
+    {
+        hostVm.IsEnabled = !hostVm.IsEnabled;
+        MarkDirtyAndSaveSettings();
+        await _coordinator.SyncHostAsync(hostVm.Config);
+
+        DiagnosticsSink.Add(
+            DiagnosticSeverity.Info,
+            hostVm.DisplayName,
+            hostVm.IsEnabled ? "Host monitoring resumed" : "Host monitoring paused",
+            DiagnosticKind.System,
+            hostVm.IdString);
+
+        RefreshStatusMetrics();
+    }
+
+    public void UnpinChart(HostChartViewModel chart)
+    {
+        chart.Host.IsCharted = false;
+    }
+
+    public void ApplyAppSettings(AppSettings updated)
+    {
+        _settingsService.Save(updated);
+        DefaultChartHeight = updated.DefaultChartHeight;
+        foreach (var card in ChartCards)
+        {
+            card.ChartHeight = DefaultChartHeight;
+        }
+
+        StatusText = "Settings saved";
+    }
+
+    public void SetTheme(string theme)
+    {
+        if (theme is not ("System" or "Light" or "Dark"))
+        {
+            return;
+        }
+
+        AppTheme = theme;
+        ThemeRequested?.Invoke(this, theme);
+        PersistSettings();
+    }
+
+    public void ResetLayout()
+    {
+        IsLeftPaneVisible = true;
+        LeftPaneWidth = 280;
+        IsDiagnosticsPaneVisible = true;
+        DiagnosticsPaneHeight = 210;
+        IsToolbarVisible = true;
+        IsStatusBarVisible = true;
+        DefaultChartHeight = 220;
+        foreach (var card in ChartCards)
+        {
+            card.ChartHeight = DefaultChartHeight;
+        }
+
+        PersistSettings();
+        StatusText = "Layout reset to defaults";
+    }
+
+    public void RequestExit() => _tray.RequestExit();
+
     [RelayCommand]
-    private async Task ToggleAsync()
+    private async Task ToggleMonitoringAsync()
     {
         if (IsRunning)
         {
-            await _pingService.StopAsync();
+            await _coordinator.StopAllAsync();
             IsRunning = false;
+            foreach (var h in Hosts)
+            {
+                h.SetIdle();
+            }
+
             StatusText = "Stopped";
+            DiagnosticsSink.Add(DiagnosticSeverity.Info, "App", "Monitoring stopped");
+            RefreshStatusMetrics();
             return;
         }
 
-        StartMonitoring();
+        StartAllMonitoring();
     }
 
-    private void StartMonitoring()
+    private void StartAllMonitoring()
     {
-        var settings = _settingsRepo.Load();
-        settings.Host = string.IsNullOrWhiteSpace(Host) ? "8.8.8.8" : Host.Trim();
-        Host = settings.Host;
-        _settingsRepo.Save(settings);
-        _pingService.ApplySettings(settings);
-        _pingService.Start();
+        var enabled = Hosts.Where(h => h.IsEnabled).Select(h => h.Config).ToList();
+        _coordinator.StartAll(enabled);
         IsRunning = true;
-        StatusText = $"Pinging {Host} every {settings.IntervalSeconds}s";
-        Chart.FollowLiveEdge();
+        Timeline.FollowLiveEdge();
+        StatusText = enabled.Count == 0
+            ? "Monitoring active (no enabled hosts)"
+            : $"Monitoring {enabled.Count} host{(enabled.Count == 1 ? string.Empty : "s")}";
+        DiagnosticsSink.Add(DiagnosticSeverity.Info, "App", $"Monitoring started ({enabled.Count} hosts)");
+        RefreshStatusMetrics();
     }
 
     [RelayCommand]
-    private void SaveHost()
+    private void SelectAllCharts()
     {
-        var settings = _settingsRepo.Load();
-        settings.Host = string.IsNullOrWhiteSpace(Host) ? "8.8.8.8" : Host.Trim();
-        Host = settings.Host;
-        _settingsRepo.Save(settings);
-        _pingService.ApplySettings(settings);
+        var allSelected = ChartCards.Count > 0 && ChartCards.All(c => c.Host.IsSelectedForExport);
+        foreach (var card in ChartCards)
+        {
+            card.Host.IsSelectedForExport = !allSelected;
+        }
+
+        OnPropertyChanged(nameof(ExportButtonLabel));
     }
 
     [RelayCommand]
-    private void SimulatePingLoss()
+    private void SimulateLossOnSelected()
     {
-        _pingService.QueueSimulatedLoss(5);
-        StatusText = $"Next {_pingService.SimulatedLossRemaining} pings will record as loss";
-    }
-
-    [RelayCommand]
-    private void SimulateHighLatency()
-    {
-        _pingService.QueueSimulatedLatency(5);
-        StatusText = $"Next {_pingService.SimulatedLatencyRemaining} pings will record at 2× RTT";
-    }
-
-    partial void OnMinimizeToTrayChanged(bool value) => PersistUiSettings();
-    partial void OnCloseToTrayChanged(bool value) => PersistUiSettings();
-    partial void OnNotifyOnOutageChanged(bool value) => PersistUiSettings();
-    partial void OnNotifyOnRecoveryChanged(bool value) => PersistUiSettings();
-
-    private void PersistUiSettings()
-    {
-        if (_disposed)
+        if (SelectedHost is null)
         {
             return;
         }
 
-        var settings = _settingsRepo.Load();
-        settings.MinimizeToTray = MinimizeToTray;
-        settings.CloseToTray = CloseToTray;
-        settings.NotifyOnOutage = NotifyOnOutage;
-        settings.NotifyOnRecovery = NotifyOnRecovery;
-        _settingsRepo.Save(settings);
+        SimulateLossOnHost(SelectedHost);
     }
 
-    private bool CanExportViewport() => !IsExporting && _window is not null;
-
-    [RelayCommand(CanExecute = nameof(CanExportViewport))]
-    private async Task ExportViewportAsync()
+    public void SimulateLossOnHost(HostViewModel host)
     {
-        if (_window is null || IsExporting)
+        var remaining = _coordinator.QueueSimulatedLoss(host.Id, 5);
+        StatusText = remaining > 0
+            ? $"{host.DisplayName}: next {remaining} probe(s) simulated as loss"
+            : $"Start monitoring to simulate loss on {host.DisplayName}";
+    }
+
+    [RelayCommand]
+    private void SimulateLatencyOnSelected()
+    {
+        if (SelectedHost is null)
+        {
+            return;
+        }
+
+        SimulateLatencyOnHost(SelectedHost);
+    }
+
+    public void SimulateLatencyOnHost(HostViewModel host)
+    {
+        var remaining = _coordinator.QueueSimulatedLatency(host.Id, 5);
+        StatusText = remaining > 0
+            ? $"{host.DisplayName}: next {remaining} probe(s) simulated at high latency"
+            : $"Start monitoring to simulate latency on {host.DisplayName}";
+    }
+
+    [RelayCommand]
+    private async Task NewWorkspaceAsync()
+    {
+        var wasRunning = IsRunning;
+        if (wasRunning)
+        {
+            await _coordinator.StopAllAsync();
+            IsRunning = false;
+        }
+
+        ActiveWorkspacePath = null;
+        IsWorkspaceDirty = false;
+        RebuildHosts(Array.Empty<HostConfig>());
+        PersistSettings();
+        StatusText = "Created empty workspace";
+        DiagnosticsSink.Add(DiagnosticSeverity.Info, "App", "New workspace created");
+    }
+
+    [RelayCommand]
+    private async Task OpenWorkspaceAsync()
+    {
+        if (_window is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var picker = new FileOpenPicker();
+            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(_window));
+            picker.SuggestedStartLocation = PickerLocationId.DocumentsLibrary;
+            picker.FileTypeFilter.Add(".json");
+
+            var file = await picker.PickSingleFileAsync();
+            if (file is null)
+            {
+                return;
+            }
+
+            var profile = await _settingsService.LoadWorkspaceAsync(file.Path);
+            var wasRunning = IsRunning;
+            if (wasRunning)
+            {
+                await _coordinator.StopAllAsync();
+                IsRunning = false;
+            }
+
+            ActiveWorkspacePath = file.Path;
+            IsWorkspaceDirty = false;
+            RebuildHosts(profile.Hosts);
+            PersistSettings();
+
+            DiagnosticsSink.Add(DiagnosticSeverity.Info, "App", $"Opened workspace {file.Name} ({Hosts.Count} hosts)");
+            StatusText = $"Opened {file.Name}";
+
+            if (wasRunning && Hosts.Any(h => h.IsEnabled))
+            {
+                StartAllMonitoring();
+            }
+        }
+        catch (Exception ex)
+        {
+            StatusText = $"Open failed: {ex.Message}";
+            DiagnosticsSink.Add(DiagnosticSeverity.Error, "App", $"Failed to open workspace: {ex.Message}");
+        }
+    }
+
+    [RelayCommand]
+    private async Task SaveWorkspaceAsync()
+    {
+        if (string.IsNullOrWhiteSpace(ActiveWorkspacePath))
+        {
+            await SaveWorkspaceAsAsync();
+            return;
+        }
+
+        try
+        {
+            await _settingsService.SaveWorkspaceAsync(ActiveWorkspacePath, Hosts.Select(h => h.Config));
+            IsWorkspaceDirty = false;
+            PersistSettings();
+            StatusText = $"Saved {Path.GetFileName(ActiveWorkspacePath)}";
+        }
+        catch (Exception ex)
+        {
+            StatusText = $"Save failed: {ex.Message}";
+            DiagnosticsSink.Add(DiagnosticSeverity.Error, "App", $"Failed to save workspace: {ex.Message}");
+        }
+    }
+
+    [RelayCommand]
+    private async Task SaveWorkspaceAsAsync()
+    {
+        if (_window is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var picker = new FileSavePicker();
+            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(_window));
+            picker.SuggestedStartLocation = PickerLocationId.DocumentsLibrary;
+            picker.SuggestedFileName = string.IsNullOrWhiteSpace(ActiveWorkspacePath)
+                ? "sonarping-hosts"
+                : Path.GetFileNameWithoutExtension(ActiveWorkspacePath);
+            picker.FileTypeChoices.Add("SonarPing Workspace (JSON)", [".json"]);
+
+            var file = await picker.PickSaveFileAsync();
+            if (file is null)
+            {
+                return;
+            }
+
+            await _settingsService.SaveWorkspaceAsync(file.Path, Hosts.Select(h => h.Config));
+            ActiveWorkspacePath = file.Path;
+            IsWorkspaceDirty = false;
+            PersistSettings();
+            StatusText = $"Saved {file.Name}";
+            DiagnosticsSink.Add(DiagnosticSeverity.Info, "App", $"Saved workspace {file.Name}");
+        }
+        catch (Exception ex)
+        {
+            StatusText = $"Save As failed: {ex.Message}";
+            DiagnosticsSink.Add(DiagnosticSeverity.Error, "App", $"Failed to save workspace: {ex.Message}");
+        }
+    }
+
+    private bool CanExportSelectedCharts() => !IsExporting && _window is not null && ChartCards.Count > 0;
+
+    [RelayCommand(CanExecute = nameof(CanExportSelectedCharts))]
+    private async Task ExportSelectedChartsAsync()
+    {
+        if (_window is null || IsExporting || ChartCards.Count == 0)
         {
             return;
         }
@@ -262,7 +796,17 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
         try
         {
             IsExporting = true;
-            ExportViewportCommand.NotifyCanExecuteChanged();
+            ExportSelectedChartsCommand.NotifyCanExecuteChanged();
+
+            // Export explicitly checked charts; if none checked, default to all currently charted hosts.
+            var targetHosts = ChartCards
+                .Where(c => c.Host.IsSelectedForExport)
+                .Select(c => c.Host.Config)
+                .ToList();
+            if (targetHosts.Count == 0)
+            {
+                targetHosts = ChartCards.Select(c => c.Host.Config).ToList();
+            }
 
             var useLocalTime = false;
             if (_window.Content?.XamlRoot is { } xamlRoot)
@@ -270,7 +814,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
                 var tzDialog = new ContentDialog
                 {
                     Title = "Export timestamps",
-                    Content = "Choose the timezone for exported timestamps:",
+                    Content = $"Exporting {targetHosts.Count} host{(targetHosts.Count == 1 ? string.Empty : "s")} for the current chart viewport.\nChoose the timezone for exported timestamps:",
                     PrimaryButtonText = "Local time",
                     SecondaryButtonText = "UTC",
                     CloseButtonText = "Cancel",
@@ -288,12 +832,11 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
             }
 
             var picker = new FileSavePicker();
-            var hwnd = WindowNative.GetWindowHandle(_window);
-            InitializeWithWindow.Initialize(picker, hwnd);
+            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(_window));
             picker.SuggestedStartLocation = PickerLocationId.DocumentsLibrary;
             picker.SuggestedFileName = $"sonarping-{DateTime.Now:yyyyMMdd-HHmmss}";
-            picker.FileTypeChoices.Add("JSON", [".json"]);
             picker.FileTypeChoices.Add("CSV", [".csv"]);
+            picker.FileTypeChoices.Add("JSON", [".json"]);
 
             var file = await picker.PickSaveFileAsync();
             if (file is null)
@@ -301,38 +844,96 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
                 return;
             }
 
-            await _export.ExportAsync(file.Path, Chart.ViewportStart, Chart.ViewportEnd, useLocalTime);
+            var count = await _export.ExportAsync(
+                file.Path,
+                targetHosts,
+                Timeline.ViewportStart,
+                Timeline.ViewportEnd,
+                useLocalTime);
+
             var tzLabel = useLocalTime ? "local time" : "UTC";
-            StatusText = $"Exported {file.Name} ({tzLabel})";
+            StatusText = $"Exported {count} samples ({targetHosts.Count} host{(targetHosts.Count == 1 ? string.Empty : "s")}, {tzLabel})";
+            DiagnosticsSink.Add(
+                DiagnosticSeverity.Info,
+                "App",
+                $"Exported {file.Name}: {count} samples across {targetHosts.Count} host(s) ({tzLabel})");
         }
         catch (Exception ex)
         {
             StatusText = $"Export failed: {ex.Message}";
-            if (_window?.Content?.XamlRoot is { } root)
-            {
-                var dialog = new ContentDialog
-                {
-                    Title = "Export failed",
-                    Content = ex.Message,
-                    CloseButtonText = "OK",
-                    XamlRoot = root
-                };
-                _ = dialog.ShowAsync();
-            }
+            DiagnosticsSink.Add(DiagnosticSeverity.Error, "App", $"Export failed: {ex.Message}");
         }
         finally
         {
             IsExporting = false;
-            ExportViewportCommand.NotifyCanExecuteChanged();
+            ExportSelectedChartsCommand.NotifyCanExecuteChanged();
         }
     }
 
-    private static DiagnosticEntry FromSample(PingSample sample) => new()
+    private void RefreshStatusMetrics()
     {
-        Timestamp = sample.TimestampUtc,
-        Severity = sample.Success ? DiagnosticSeverity.Info : DiagnosticSeverity.Error,
-        Message = sample.StatusText
-    };
+        var total = Hosts.Count;
+        var online = Hosts.Count(h => h.HealthState is HostHealthState.Good or HostHealthState.Warning);
+        var degraded = Hosts.Any(h => h.HealthState is HostHealthState.Offline or HostHealthState.Warning);
+        var charted = ChartCards.Count;
+
+        HostSummaryText = $"{online}/{total} online · {charted} charted";
+        StatusDotBrush = !IsRunning
+            ? StoppedBrush
+            : degraded
+                ? RunningWarnBrush
+                : RunningGoodBrush;
+
+        var bytes = _db.GetDatabaseSizeBytes();
+        DbSizeText = bytes >= 1024 * 1024
+            ? $"DB: {bytes / (1024.0 * 1024.0):0.0} MB"
+            : $"DB: {Math.Max(1, bytes / 1024)} KB";
+    }
+
+    private void MarkDirtyAndSaveSettings()
+    {
+        if (!string.IsNullOrWhiteSpace(ActiveWorkspacePath))
+        {
+            IsWorkspaceDirty = true;
+        }
+
+        PersistSettings();
+    }
+
+    public void PersistSettings()
+    {
+        if (_suppressPersistence || _disposed)
+        {
+            return;
+        }
+
+        var s = _settingsService.Current;
+        s.AppTheme = AppTheme;
+        s.IsLeftPaneVisible = IsLeftPaneVisible;
+        s.LeftPaneWidth = LeftPaneWidth;
+        s.IsDiagnosticsPaneVisible = IsDiagnosticsPaneVisible;
+        s.DiagnosticsPaneHeight = DiagnosticsPaneHeight;
+        s.IsToolbarVisible = IsToolbarVisible;
+        s.IsStatusBarVisible = IsStatusBarVisible;
+        s.DefaultChartHeight = DefaultChartHeight;
+        s.ActiveWorkspacePath = ActiveWorkspacePath;
+        s.Hosts = Hosts.Select(h => h.Config.Clone()).ToList();
+        _settingsService.Save(s);
+    }
+
+    partial void OnIsRunningChanged(bool value)
+    {
+        OnPropertyChanged(nameof(StartStopLabel));
+        OnPropertyChanged(nameof(StartStopGlyph));
+    }
+
+    partial void OnHostSearchTextChanged(string value) => RefreshFilteredHosts();
+    partial void OnIsLeftPaneVisibleChanged(bool value) => PersistSettings();
+    partial void OnIsDiagnosticsPaneVisibleChanged(bool value) => PersistSettings();
+    partial void OnIsToolbarVisibleChanged(bool value) => PersistSettings();
+    partial void OnIsStatusBarVisibleChanged(bool value) => PersistSettings();
+    partial void OnActiveWorkspacePathChanged(string? value) => OnPropertyChanged(nameof(WorkspaceLabel));
+    partial void OnIsWorkspaceDirtyChanged(bool value) => OnPropertyChanged(nameof(WorkspaceLabel));
 
     public async ValueTask DisposeAsync()
     {
@@ -341,12 +942,22 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
             return;
         }
 
+        PersistSettings();
         _disposed = true;
-        _pingService.SampleRecorded -= OnSampleRecorded;
-        _pingService.EventRecorded -= OnEventRecorded;
+        _statusTimer.Stop();
+
+        _coordinator.SampleRecorded -= OnSampleRecorded;
+        _coordinator.DiagnosticRecorded -= OnDiagnosticRecorded;
         _tray.JumpToTimeRequested -= OnTrayJumpToTime;
+
+        foreach (var card in ChartCards)
+        {
+            card.Dispose();
+        }
+
+        ChartCards.Clear();
         _tray.Dispose();
         _notifications.Dispose();
-        await _pingService.DisposeAsync();
+        await _coordinator.DisposeAsync();
     }
 }

@@ -1,6 +1,7 @@
 using Microsoft.UI.Dispatching;
 using SonarPing.Data;
 using SonarPing.Services;
+using SonarPing.Services.Probes;
 using SonarPing.ViewModels;
 
 namespace SonarPing;
@@ -11,15 +12,15 @@ namespace SonarPing;
 public sealed class AppServices : IAsyncDisposable
 {
     public SqliteDb Db { get; }
-    public SettingsRepository Settings { get; }
     public SampleRepository Samples { get; }
-    public EventRepository Events { get; }
-    public EventDetector Detector { get; }
-    public PingService Ping { get; }
+    public DiagnosticsRepository DiagnosticsRepo { get; }
+    public JsonSettingsService Settings { get; }
+    public ProbeFactory Probes { get; }
+    public MonitorCoordinator Coordinator { get; }
+    public ChartTimelineCoordinator Timeline { get; }
     public ExportService Export { get; }
     public NotificationService Notifications { get; }
     public TrayService Tray { get; }
-    public ChartViewModel Chart { get; }
     public MainViewModel Main { get; }
 
     public AppServices(DispatcherQueue dispatcher)
@@ -27,28 +28,30 @@ public sealed class AppServices : IAsyncDisposable
         Db = new SqliteDb();
         Db.Initialize();
 
-        Settings = new SettingsRepository(Db);
         Samples = new SampleRepository(Db);
-        Events = new EventRepository(Db);
-        Detector = new EventDetector();
-        Ping = new PingService(Samples, Events, Detector);
+        DiagnosticsRepo = new DiagnosticsRepository(Db);
+        Settings = new JsonSettingsService(Db, Samples);
+        Settings.LoadOrMigrate();
+
+        Probes = new ProbeFactory();
+        Coordinator = new MonitorCoordinator(Samples, DiagnosticsRepo, Probes);
+        Timeline = new ChartTimelineCoordinator();
         Export = new ExportService(Samples);
         Notifications = new NotificationService(Settings);
         Tray = new TrayService(Settings, Notifications);
-        Chart = new ChartViewModel(Samples, Events);
+
         Main = new MainViewModel(
+            Db,
             Settings,
             Samples,
-            Ping,
-            Chart,
+            DiagnosticsRepo,
+            Coordinator,
+            Timeline,
             Export,
             Notifications,
             Tray,
             dispatcher);
 
-        var settings = Settings.Load();
-        Settings.Save(settings);
-        Detector.Configure(settings);
         Notifications.Initialize();
     }
 

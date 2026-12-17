@@ -1,22 +1,19 @@
 using System.Diagnostics;
-using SonarPing.Data;
 using SonarPing.Models;
 
 namespace SonarPing.Services;
 
 /// <summary>
-/// Outage / recovery alerts. Prefer tray balloons on unpackaged builds —
-/// AppNotificationManager.Register() can fail-fast (CoreMessagingXP) without identity.
+/// Outage / recovery alerts via Win32 tray balloons (avoids unpackaged AppNotificationManager fail-fast).
 /// </summary>
 public sealed class NotificationService : IDisposable
 {
-    private readonly SettingsRepository _settings;
+    private readonly JsonSettingsService _settings;
     private bool _disposed;
 
-    /// <summary>Optional tray balloon fallback (title, body).</summary>
     public Action<string, string>? BalloonFallback { get; set; }
 
-    public NotificationService(SettingsRepository settings)
+    public NotificationService(JsonSettingsService settings)
     {
         _settings = settings;
     }
@@ -26,41 +23,36 @@ public sealed class NotificationService : IDisposable
         // Intentionally empty: do not call AppNotificationManager.Register() when unpackaged.
     }
 
-    public void ShowOutage(PingEvent evt)
+    public void ShowOutage(DiagnosticEntry entry)
     {
-        var settings = _settings.Load();
-        if (!settings.NotifyOnOutage)
+        if (!_settings.Current.NotifyOnOutage)
         {
             return;
         }
 
-        var local = evt.TimestampUtc.ToLocalTime();
+        var local = entry.Timestamp.ToLocalTime();
         Show(
-            "Outage",
-            $"{evt.Message}\n{local:yyyy-MM-dd h:mm:ss tt}",
-            evt.TimestampUtc);
+            $"Outage — {entry.Hostname}",
+            $"{entry.Message}\n{local:yyyy-MM-dd h:mm:ss tt}");
     }
 
-    public void ShowRecovery(PingEvent evt)
+    public void ShowRecovery(DiagnosticEntry entry)
     {
-        var settings = _settings.Load();
-        if (!settings.NotifyOnRecovery)
+        if (!_settings.Current.NotifyOnRecovery)
         {
             return;
         }
 
-        var local = evt.TimestampUtc.ToLocalTime();
+        var local = entry.Timestamp.ToLocalTime();
         Show(
-            "Restored",
-            $"{evt.Message}\n{local:yyyy-MM-dd h:mm:ss tt}",
-            evt.TimestampUtc);
+            $"Restored — {entry.Hostname}",
+            $"{entry.Message}\n{local:yyyy-MM-dd h:mm:ss tt}");
     }
 
-    private void Show(string title, string body, DateTimeOffset timestampUtc)
+    private void Show(string title, string body)
     {
         try
         {
-            _ = timestampUtc;
             BalloonFallback?.Invoke(title, body);
         }
         catch (Exception ex)

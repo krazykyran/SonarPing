@@ -18,7 +18,7 @@
 | Area | Choice |
 |------|--------|
 | Hosts | **Single host** (hostname/IP editable in UI; persisted) |
-| Stack | **.NET 11** (`net11.0-windows10.0.26100.0`), WinUI 3, Windows App SDK, C# |
+| Stack | **.NET 10** (`net10.0-windows10.0.26100.0`), WinUI 3, Windows App SDK, C# |
 | Packaging | **Unpackaged**, self-contained, **`PublishSingleFile=true`** → one EXE |
 | Architecture | MVVM (`CommunityToolkit.Mvvm`); simple composition root in `AppServices` (no DI container) |
 | Ping | `System.Net.NetworkInformation.Ping` on a background `PeriodicTimer` |
@@ -135,7 +135,7 @@ Note: first launch extracts deps to a temp folder (Windows App SDK single-file b
 - Log surface: classic ping lines → **diagnostics severity pane** with filters / pause / clear.
 - Navigation: Events / Warp / Go-to datetime chrome **removed**; time scrubbing via horizontal pan + zoom presets + Live; jump-from-diagnostic still centers the chart.
 - Monitoring: manual Start → **auto-start** on app launch.
-- Target framework: plan said .NET 8; project is **.NET 11** WinUI.
+- Target framework: plan said .NET 8; project is **.NET 10** WinUI.
 
 ## Out of scope for stage 0
 

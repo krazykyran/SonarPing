@@ -10,9 +10,17 @@ public enum DiagnosticSeverity
     Error
 }
 
+public enum DiagnosticKind
+{
+    Connected,
+    Outage,
+    Recovery,
+    HighLatency,
+    System
+}
+
 /// <summary>
-/// A single row in the diagnostics log pane.
-/// Stable fields: Timestamp, Severity, Message. Extras can be added later.
+/// A single signal-only row in the diagnostics log pane & SQLite diagnostics table.
 /// </summary>
 public sealed class DiagnosticEntry
 {
@@ -24,13 +32,23 @@ public sealed class DiagnosticEntry
     private static readonly SolidColorBrush WarningRowBrush = CreateBrush(28, 224, 159, 36);
     private static readonly SolidColorBrush InfoRowBrush = CreateBrush(0, 0, 0, 0);
 
-    public DateTimeOffset Timestamp { get; init; } = DateTimeOffset.Now;
+    public long Id { get; set; }
+
+    public DateTimeOffset Timestamp { get; init; } = DateTimeOffset.UtcNow;
 
     public DiagnosticSeverity Severity { get; init; } = DiagnosticSeverity.Info;
 
+    public DiagnosticKind Kind { get; init; } = DiagnosticKind.System;
+
+    public string? HostId { get; init; }
+
+    public string Hostname { get; init; } = "App";
+
     public string Message { get; init; } = string.Empty;
 
-    public string TimeText => Timestamp.ToLocalTime().ToString("HH:mm:ss.ff");
+    public long? SampleId { get; init; }
+
+    public string TimeText => Timestamp.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss");
 
     public string SeverityLabel => Severity switch
     {
