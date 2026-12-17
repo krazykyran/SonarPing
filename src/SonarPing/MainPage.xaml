@@ -119,6 +119,7 @@
                 Style="{StaticResource AccentButtonStyle}" />
             <Button
                 Grid.Column="6"
+                Height="32"
                 ToolTipService.ToolTip="Settings">
                 <Button.Flyout>
                     <Flyout Placement="Bottom">
@@ -163,6 +164,7 @@
                 <TextBlock
                     VerticalAlignment="Center"
                     HorizontalAlignment="Left"
+                    FontSize="12"
                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                     Text="{x:Bind ViewModel.Chart.ViewportStartLabel, Mode=OneWay}" />
 
@@ -264,6 +266,7 @@
                     </Border>
                     <Button
                         Padding="10,5"
+                        FontSize="12"
                         Command="{x:Bind ViewModel.ExportViewportCommand}"
                         Content="Export…"
                         ToolTipService.ToolTip="Export samples for the current viewport (JSON or CSV)" />
@@ -273,6 +276,7 @@
                     Grid.Column="2"
                     VerticalAlignment="Center"
                     HorizontalAlignment="Right"
+                    FontSize="12"
                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                     Text="{x:Bind ViewModel.Chart.ViewportEndLabel, Mode=OneWay}" />
             </Grid>
