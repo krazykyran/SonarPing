@@ -69,6 +69,15 @@
                 </Setter.Value>
             </Setter>
         </Style>
+
+        <!-- Same accent ThemeResources as the Go Live button so selected blue matches. -->
+        <Style
+            x:Key="ZoomSegmentSelectedButtonStyle"
+            TargetType="Button"
+            BasedOn="{StaticResource ZoomSegmentButtonStyle}">
+            <Setter Property="Background" Value="{ThemeResource AccentFillColorDefaultBrush}" />
+            <Setter Property="Foreground" Value="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
+        </Style>
     </Page.Resources>
 
     <Grid>

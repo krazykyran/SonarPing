@@ -191,45 +191,16 @@ public sealed partial class MainPage : Page
 
     private void ApplyZoomAppearance(Button button, bool selected)
     {
-        if (selected)
+        // Prefer ThemeResource styles over code-assigned brushes so selected blue
+        // matches the Go Live button (AccentFillColorDefaultBrush).
+        var styleKey = selected ? "ZoomSegmentSelectedButtonStyle" : "ZoomSegmentButtonStyle";
+        if (Resources.TryGetValue(styleKey, out var styleObj) && styleObj is Style style)
         {
-            // Resolve from the button's ActualTheme so Dark mode keeps light-on-accent text.
-            button.Background = ResolveThemeBrush(button, "AccentFillColorDefaultBrush");
-            button.Foreground = ResolveThemeBrush(button, "TextOnAccentFillColorPrimaryBrush");
-        }
-        else
-        {
-            // Clear so ZoomSegmentButtonStyle ThemeResource Foreground tracks Dark/Light correctly.
-            button.ClearValue(Control.BackgroundProperty);
-            button.ClearValue(Control.ForegroundProperty);
-        }
-    }
-
-    private static Brush ResolveThemeBrush(FrameworkElement element, string key)
-    {
-        var theme = element.ActualTheme;
-        if (theme == ElementTheme.Default)
-        {
-            theme = Application.Current.RequestedTheme == ApplicationTheme.Dark
-                ? ElementTheme.Dark
-                : ElementTheme.Light;
+            button.Style = style;
         }
 
-        var themeName = theme == ElementTheme.Dark ? "Dark" : "Light";
-        if (Application.Current.Resources.ThemeDictionaries.TryGetValue(themeName, out var dictObj)
-            && dictObj is ResourceDictionary themeDict
-            && themeDict.TryGetValue(key, out var themed)
-            && themed is Brush themedBrush)
-        {
-            return themedBrush;
-        }
-
-        if (Application.Current.Resources.TryGetValue(key, out var fallback) && fallback is Brush brush)
-        {
-            return brush;
-        }
-
-        return new SolidColorBrush(Microsoft.UI.Colors.White);
+        button.ClearValue(Control.BackgroundProperty);
+        button.ClearValue(Control.ForegroundProperty);
     }
 
     private void SyncThemeMenuChecks()
