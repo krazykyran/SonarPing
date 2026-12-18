@@ -18,7 +18,7 @@ Stage 0/1 monitored a single host via ICMP. Stage 2 is a **multi-host, multi-pro
 
 - Concurrent hosts with pluggable probes: ICMP, TCP, DNS, NTP, SNMPv2c, HTTP/S, gRPC (**Starlink Dishy PoP** + generic Health Check)
 - Workbench shell: **File | Edit | View | Tools | Help**, toolbar, resizable/collapsible Hosts pane, synchronized multi-chart stack, collapsible Diagnostics, status bar
-- **Single SQLite profile** (`%LocalAppData%\SonarPing\sonarping.db`): settings + hosts + telemetry. **JSON only** for host list Import / Export
+- **Single SQLite profile** (`%LocalAppData%\SonarPing\sonarping.db`): settings as **key/value** rows, **`hosts` table**, plus telemetry. **JSON only** for host list Import / Export
 - Synchronized charts (pan/zoom/Live), CSV/JSON sample export, **PNG/JPEG chart image** save and clipboard copy
 - Signal-only Diagnostics (no per-ping spam); click jumps timeline and scrolls the chart stack to the host
 - Tray notifications (silenced while the main window is visible), window placement restore, **single-instance** activate-existing
@@ -137,11 +137,13 @@ HTTP and gRPC handlers must not set `MaxAutomaticRedirections = 0` (.NET 10 thro
 
 | Store | Contents |
 |---|---|
-| **`settings` table** | JSON blob (`AppSettings`): theme, tray/notify, probe defaults, layout, **window placement**, `Hosts[]` |
+| **`settings` table** | True **key/value** scalars (`AppTheme`, `WindowWidth`, `DefaultIntervalSeconds`, …) plus `ProfileSchema=3` |
+| **`hosts` table** | One row per `HostConfig` (probe fields, interval, enabled/charted, `sort_order`) |
 | **`ping_samples`** | Per-probe telemetry (`host_id`, probe type, RTT, status text, …) |
 | **`diagnostics`** | Signal events |
 
-- `SettingsService` replaces Stage 2 draft `JsonSettingsService`. Legacy `settings.json` / Stage 1 `settings` table migrated into the blob then retired from the hot path.
+- Legacy **`AppSettings` JSON blob** (single settings row) migrates once into KV + `hosts`, then the blob key is deleted.
+- Stage 1 KV / `settings.json` still migrate into the same profile.
 - **JSON files:** host list Import / Export only (`HostsExportDocument`), not the live app profile.
 
 #### Shell / process extras

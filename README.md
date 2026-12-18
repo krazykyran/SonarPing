@@ -42,9 +42,11 @@ Output under `bin/Release/.../publish/`.
 
 ## Data
 
-One SQLite database holds settings, hosts, ping samples, and diagnostics:
+One SQLite database under `%LocalAppData%\SonarPing\sonarping.db`:
 
-`%LocalAppData%\SonarPing\sonarping.db`
+- **`settings`** — key/value app preferences (theme, tray, layout, window, defaults)
+- **`hosts`** — one row per monitored host
+- **`ping_samples`** / **`diagnostics`** — telemetry
 
 JSON is used only for **Import / Export Hosts** (portable host lists), not as the live settings store.
 

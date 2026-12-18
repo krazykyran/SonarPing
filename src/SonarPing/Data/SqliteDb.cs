@@ -164,7 +164,7 @@ public sealed class SqliteDb : IDisposable
                 migrate.ExecuteNonQuery();
             }
 
-            // App settings + host list (single local profile alongside telemetry).
+            // App settings as true key/value pairs (scalars only — hosts live in `hosts`).
             using (var cmd = connection.CreateCommand())
             {
                 cmd.CommandText =
@@ -172,6 +172,41 @@ public sealed class SqliteDb : IDisposable
                     CREATE TABLE IF NOT EXISTS settings (
                         key   TEXT PRIMARY KEY NOT NULL,
                         value TEXT NOT NULL
+                    );
+                    """;
+                cmd.ExecuteNonQuery();
+            }
+
+            using (var cmd = connection.CreateCommand())
+            {
+                cmd.CommandText =
+                    """
+                    CREATE TABLE IF NOT EXISTS hosts (
+                        id                          TEXT    PRIMARY KEY NOT NULL,
+                        sort_order                  INTEGER NOT NULL DEFAULT 0,
+                        display_name                TEXT    NOT NULL,
+                        address                     TEXT    NOT NULL,
+                        probe_type                  TEXT    NOT NULL,
+                        port                        INTEGER NULL,
+                        query_name                  TEXT    NULL,
+                        dns_record_type             TEXT    NULL,
+                        snmp_community              TEXT    NULL,
+                        snmp_oid                    TEXT    NULL,
+                        http_method                 TEXT    NULL,
+                        http_expected_status_min    INTEGER NULL,
+                        http_expected_status_max    INTEGER NULL,
+                        http_ignore_tls_errors      INTEGER NULL,
+                        grpc_mode                   TEXT    NULL,
+                        grpc_method                 TEXT    NULL,
+                        grpc_service_name           TEXT    NULL,
+                        grpc_use_tls                INTEGER NULL,
+                        grpc_ignore_tls_errors      INTEGER NULL,
+                        interval_seconds            INTEGER NOT NULL,
+                        timeout_ms                  INTEGER NOT NULL,
+                        warning_threshold_ms        INTEGER NOT NULL,
+                        show_warning_threshold_line INTEGER NOT NULL DEFAULT 1,
+                        is_enabled                  INTEGER NOT NULL DEFAULT 1,
+                        is_charted                  INTEGER NOT NULL DEFAULT 1
                     );
                     """;
                 cmd.ExecuteNonQuery();
@@ -226,6 +261,17 @@ public sealed class SqliteDb : IDisposable
         });
     }
 
+    public void DeleteSetting(string key)
+    {
+        Run(connection =>
+        {
+            using var cmd = connection.CreateCommand();
+            cmd.CommandText = "DELETE FROM settings WHERE key = $key;";
+            cmd.Parameters.AddWithValue("$key", key);
+            cmd.ExecuteNonQuery();
+        });
+    }
+
     public void ClearSettingsTable()
     {
         Run(connection =>
@@ -236,37 +282,39 @@ public sealed class SqliteDb : IDisposable
         });
     }
 
-    /// <summary>
-    /// Reads Stage 1 key/value settings when present and the Stage 2 <c>AppSettings</c>
-    /// blob has not been written yet. Caller is responsible for clearing after migrate.
-    /// </summary>
-    public Dictionary<string, string>? TryReadStage1Settings()
+    public Dictionary<string, string> GetAllSettings()
     {
         return Run(connection =>
         {
-            if (!TableExists(connection, "settings"))
-            {
-                return null;
-            }
-
             var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            using (var read = connection.CreateCommand())
+            using var read = connection.CreateCommand();
+            read.CommandText = "SELECT key, value FROM settings;";
+            using var reader = read.ExecuteReader();
+            while (reader.Read())
             {
-                read.CommandText = "SELECT key, value FROM settings;";
-                using var reader = read.ExecuteReader();
-                while (reader.Read())
-                {
-                    result[reader.GetString(0)] = reader.GetString(1);
-                }
-            }
-
-            if (result.ContainsKey("AppSettings") || !result.ContainsKey("Host"))
-            {
-                return null;
+                result[reader.GetString(0)] = reader.GetString(1);
             }
 
             return result;
         });
+    }
+
+    /// <summary>
+    /// Reads Stage 1 key/value settings when present (legacy single-host keys like <c>Host</c>).
+    /// Ignores Stage 2 blob (<c>AppSettings</c>) and profile schema v3 keys.
+    /// </summary>
+    public Dictionary<string, string>? TryReadStage1Settings()
+    {
+        var result = GetAllSettings();
+        if (result.ContainsKey("AppSettings")
+            || result.ContainsKey("ProfileSchema")
+            || result.ContainsKey("AppTheme")
+            || !result.ContainsKey("Host"))
+        {
+            return null;
+        }
+
+        return result;
     }
 
     private static bool TableExists(SqliteConnection connection, string tableName)
