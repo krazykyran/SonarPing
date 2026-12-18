@@ -24,6 +24,7 @@ public sealed partial class HostChartViewModel : ObservableObject, IDisposable
     private static readonly Color WarningLine = Color.FromHex("#9D5D00");
 
     private const float HoverSnapPixels = 28;
+    private const float HoverLabelPadding = 4f;
     private const int DownsampleThreshold = 2000;
     private const int DownsampleBuckets = 700;
 
@@ -40,6 +41,16 @@ public sealed partial class HostChartViewModel : ObservableObject, IDisposable
     private int _hoverIndex = -1;
 
     public HostViewModel Host { get; }
+
+    public bool IsDarkTheme => _isDarkTheme;
+
+    public int PreferredExportWidth => _plotControl is { ActualWidth: > 0 }
+        ? (int)Math.Clamp(Math.Round(_plotControl.ActualWidth), 960, 1400)
+        : 1200;
+
+    public int PreferredExportHeight => _plotControl is { ActualHeight: > 0 }
+        ? (int)Math.Clamp(Math.Round(_plotControl.ActualHeight), 180, 600)
+        : Math.Max(220, (int)Math.Round(ChartHeight));
 
     [ObservableProperty]
     public partial double ChartHeight { get; set; }
@@ -94,6 +105,31 @@ public sealed partial class HostChartViewModel : ObservableObject, IDisposable
         _plotControl.PointerMoved -= OnPlotPointerMoved;
         _plotControl.PointerExited -= OnPlotPointerExited;
         _plotControl = null;
+    }
+
+    public byte[]? CapturePlotPng(int width, int height)
+    {
+        if (_plotControl is null || _disposed)
+        {
+            return null;
+        }
+
+        var markerWasVisible = _hoverMarker?.IsVisible ?? false;
+        var labelWasVisible = _hoverLabel?.IsVisible ?? false;
+
+        try
+        {
+            if (_hoverMarker is not null) _hoverMarker.IsVisible = false;
+            if (_hoverLabel is not null) _hoverLabel.IsVisible = false;
+
+            using var image = _plotControl.Plot.GetImage(width, height);
+            return image.GetImageBytes(ImageFormat.Png);
+        }
+        finally
+        {
+            if (_hoverMarker is not null) _hoverMarker.IsVisible = markerWasVisible;
+            if (_hoverLabel is not null) _hoverLabel.IsVisible = labelWasVisible;
+        }
     }
 
     public void OnNewSample()
@@ -430,7 +466,7 @@ public sealed partial class HostChartViewModel : ObservableObject, IDisposable
             : Color.FromHex("#FFFFFF").WithAlpha(0.92);
         _hoverLabel.LabelBorderColor = hair;
         _hoverLabel.LabelBorderWidth = 1;
-        _hoverLabel.LabelPadding = 4;
+        _hoverLabel.LabelPadding = HoverLabelPadding;
         _hoverLabel.OffsetX = 10;
         _hoverLabel.OffsetY = -10;
         _hoverLabel.LabelAlignment = Alignment.LowerLeft;
@@ -474,6 +510,10 @@ public sealed partial class HostChartViewModel : ObservableObject, IDisposable
         }
 
         var plot = _plotControl.Plot;
+        var dataRect = plot.LastRender.DataRect;
+        var scale = (float)Math.Max(0.1, plot.ScaleFactor);
+        var minX = dataRect.HasArea ? dataRect.Left * scale : float.NegativeInfinity;
+        var maxX = dataRect.HasArea ? dataRect.Right * scale : float.PositiveInfinity;
         var bestIndex = -1;
         var bestDistSq = double.MaxValue;
         var maxDistSq = HoverSnapPixels * HoverSnapPixels;
@@ -484,6 +524,10 @@ public sealed partial class HostChartViewModel : ObservableObject, IDisposable
             var x = candidate.TimestampUtc.UtcDateTime.ToOADate();
             var y = candidate.Success && candidate.RttMs is long rtt && rtt >= 0 ? rtt : 0;
             var pixel = plot.GetPixel(new Coordinates(x, y));
+            if (pixel.X < minX || pixel.X > maxX)
+            {
+                continue;
+            }
             var dx = pixel.X - mousePixel.X;
             var dy = pixel.Y - mousePixel.Y;
             var distSq = dx * dx + dy * dy;
@@ -535,13 +579,65 @@ public sealed partial class HostChartViewModel : ObservableObject, IDisposable
         _hoverMarker.Color = accent;
         _hoverMarker.IsVisible = true;
 
+        var labelText = $"{local:yyyy-MM-dd h:mm:ss tt}  ·  {valueText}";
         _hoverLabel.Location = at;
-        _hoverLabel.LabelText = $"{local:yyyy-MM-dd h:mm:ss tt}  ·  {valueText}";
+        _hoverLabel.LabelText = labelText;
         _hoverLabel.LabelFontColor = accent;
         _hoverLabel.LabelBorderColor = accent;
+        PositionHoverLabel(_plotControl.Plot, _hoverLabel, at, labelText);
         _hoverLabel.IsVisible = true;
 
         _plotControl.Refresh();
+    }
+
+    private static void PositionHoverLabel(Plot plot, Text label, Coordinates at, string text)
+    {
+        var dataRect = plot.LastRender.DataRect;
+        if (!dataRect.HasArea)
+        {
+            label.LabelAlignment = Alignment.LowerLeft;
+            label.OffsetX = 10;
+            label.OffsetY = -10;
+            return;
+        }
+
+        // LastRender.DataRect, OffsetX/Y, and LabelStyle.Measure are in unscaled DIP units,
+        // while Plot.GetPixel returns scaled screen pixels.
+        var scale = (float)Math.Max(0.1, plot.ScaleFactor);
+        var dot = plot.GetPixel(at).Divide(scale);
+
+        PixelSize textSize;
+        using (var paint = Paint.NewDisposablePaint())
+        {
+            textSize = label.LabelStyle.Measure(text, paint).Size;
+        }
+
+        var halfPad = HoverLabelPadding + label.LabelBorderWidth;
+        var boxW = textSize.Width + (halfPad * 2f);
+        var boxH = textSize.Height + (halfPad * 2f);
+
+        const float gap = 10f;
+        const float edgePad = 6f;
+
+        // Prefer right of dot; flip left when near the right edge.
+        var left = dot.X + gap + boxW <= dataRect.Right - edgePad
+            ? dot.X + gap
+            : dot.X - gap - boxW;
+
+        // Prefer above dot; flip below when near the top edge.
+        var top = dot.Y - gap - boxH >= dataRect.Top + edgePad
+            ? dot.Y - gap - boxH
+            : dot.Y + gap;
+
+        // Clamp inside the data area so narrow/short charts never clip the tooltip.
+        var maxLeft = Math.Max(dataRect.Left + edgePad, dataRect.Right - edgePad - boxW);
+        var maxTop = Math.Max(dataRect.Top + edgePad, dataRect.Bottom - edgePad - boxH);
+        left = Math.Clamp(left, dataRect.Left + edgePad, maxLeft);
+        top = Math.Clamp(top, dataRect.Top + edgePad, maxTop);
+
+        label.LabelAlignment = Alignment.UpperLeft;
+        label.OffsetX = (left + halfPad) - dot.X;
+        label.OffsetY = (top + halfPad) - dot.Y;
     }
 
     private void HideHover()

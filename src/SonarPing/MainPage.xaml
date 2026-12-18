@@ -143,12 +143,30 @@
 
                     <MenuFlyoutSeparator />
 
-                    <MenuFlyoutItem Text="Export Selected Charts…" Command="{x:Bind ViewModel.ExportSelectedChartsCommand}">
+                    <MenuFlyoutItem Text="Export Data (CSV / JSON)…" Command="{x:Bind ViewModel.ExportSelectedChartsCommand}">
                         <MenuFlyoutItem.Icon>
                             <FontIcon Glyph="&#xEDE1;" />
                         </MenuFlyoutItem.Icon>
                         <MenuFlyoutItem.KeyboardAccelerators>
                             <KeyboardAccelerator Key="E" Modifiers="Control" />
+                        </MenuFlyoutItem.KeyboardAccelerators>
+                    </MenuFlyoutItem>
+
+                    <MenuFlyoutItem Text="Save Chart Image (PNG / JPG)…" Command="{x:Bind ViewModel.ExportChartImageCommand}">
+                        <MenuFlyoutItem.Icon>
+                            <FontIcon Glyph="&#xEB9F;" />
+                        </MenuFlyoutItem.Icon>
+                        <MenuFlyoutItem.KeyboardAccelerators>
+                            <KeyboardAccelerator Key="E" Modifiers="Control,Shift" />
+                        </MenuFlyoutItem.KeyboardAccelerators>
+                    </MenuFlyoutItem>
+
+                    <MenuFlyoutItem Text="Copy Chart Image" Command="{x:Bind ViewModel.CopyChartImageCommand}">
+                        <MenuFlyoutItem.Icon>
+                            <FontIcon Glyph="&#xE8C8;" />
+                        </MenuFlyoutItem.Icon>
+                        <MenuFlyoutItem.KeyboardAccelerators>
+                            <KeyboardAccelerator Key="C" Modifiers="Control,Shift" />
                         </MenuFlyoutItem.KeyboardAccelerators>
                     </MenuFlyoutItem>
 
@@ -359,11 +377,38 @@
 
                     <Button
                         Style="{StaticResource ToolbarButtonStyle}"
-                        Command="{x:Bind ViewModel.ExportSelectedChartsCommand}"
-                        ToolTipService.ToolTip="Export visible viewport samples for selected (or all charted) hosts">
-                        <StackPanel Orientation="Horizontal" Spacing="6">
+                        IsEnabled="{x:Bind ViewModel.CanExport, Mode=OneWay}"
+                        ToolTipService.ToolTip="Export visible charts as data (CSV/JSON) or image (PNG/JPG, clipboard)">
+                        <Button.Flyout>
+                            <MenuFlyout Placement="Bottom">
+                                <MenuFlyoutItem
+                                    Text="Save Chart Image (PNG / JPG)…"
+                                    Command="{x:Bind ViewModel.ExportChartImageCommand}">
+                                    <MenuFlyoutItem.Icon>
+                                        <FontIcon Glyph="&#xEB9F;" />
+                                    </MenuFlyoutItem.Icon>
+                                </MenuFlyoutItem>
+                                <MenuFlyoutItem
+                                    Text="Copy Chart Image to Clipboard"
+                                    Command="{x:Bind ViewModel.CopyChartImageCommand}">
+                                    <MenuFlyoutItem.Icon>
+                                        <FontIcon Glyph="&#xE8C8;" />
+                                    </MenuFlyoutItem.Icon>
+                                </MenuFlyoutItem>
+                                <MenuFlyoutSeparator />
+                                <MenuFlyoutItem
+                                    Text="Export Data (CSV / JSON)…"
+                                    Command="{x:Bind ViewModel.ExportSelectedChartsCommand}">
+                                    <MenuFlyoutItem.Icon>
+                                        <FontIcon Glyph="&#xEDE1;" />
+                                    </MenuFlyoutItem.Icon>
+                                </MenuFlyoutItem>
+                            </MenuFlyout>
+                        </Button.Flyout>
+                        <StackPanel Orientation="Horizontal" Spacing="5">
                             <FontIcon FontSize="13" Glyph="&#xEDE1;" />
                             <TextBlock FontSize="12" Text="{x:Bind ViewModel.ExportButtonLabel, Mode=OneWay}" />
+                            <FontIcon FontSize="9" Glyph="&#xE70D;" />
                         </StackPanel>
                     </Button>
                 </StackPanel>
@@ -736,9 +781,39 @@
                             <Button
                                 Padding="10,5"
                                 FontSize="12"
-                                Command="{x:Bind ViewModel.ExportSelectedChartsCommand}"
-                                Content="{x:Bind ViewModel.ExportButtonLabel, Mode=OneWay}"
-                                ToolTipService.ToolTip="Export visible viewport samples (checked charts, or all charted hosts)" />
+                                IsEnabled="{x:Bind ViewModel.CanExport, Mode=OneWay}"
+                                ToolTipService.ToolTip="Export checked charts (or all charted hosts) as image or CSV/JSON">
+                                <Button.Flyout>
+                                    <MenuFlyout Placement="Bottom">
+                                        <MenuFlyoutItem
+                                            Text="Save Chart Image (PNG / JPG)…"
+                                            Command="{x:Bind ViewModel.ExportChartImageCommand}">
+                                            <MenuFlyoutItem.Icon>
+                                                <FontIcon Glyph="&#xEB9F;" />
+                                            </MenuFlyoutItem.Icon>
+                                        </MenuFlyoutItem>
+                                        <MenuFlyoutItem
+                                            Text="Copy Chart Image to Clipboard"
+                                            Command="{x:Bind ViewModel.CopyChartImageCommand}">
+                                            <MenuFlyoutItem.Icon>
+                                                <FontIcon Glyph="&#xE8C8;" />
+                                            </MenuFlyoutItem.Icon>
+                                        </MenuFlyoutItem>
+                                        <MenuFlyoutSeparator />
+                                        <MenuFlyoutItem
+                                            Text="Export Data (CSV / JSON)…"
+                                            Command="{x:Bind ViewModel.ExportSelectedChartsCommand}">
+                                            <MenuFlyoutItem.Icon>
+                                                <FontIcon Glyph="&#xEDE1;" />
+                                            </MenuFlyoutItem.Icon>
+                                        </MenuFlyoutItem>
+                                    </MenuFlyout>
+                                </Button.Flyout>
+                                <StackPanel Orientation="Horizontal" Spacing="5">
+                                    <TextBlock FontSize="12" Text="{x:Bind ViewModel.ExportButtonLabel, Mode=OneWay}" />
+                                    <FontIcon FontSize="9" Glyph="&#xE70D;" />
+                                </StackPanel>
+                            </Button>
                         </StackPanel>
 
                         <TextBlock

@@ -5,10 +5,13 @@ using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using SkiaSharp;
 using SonarPing.Data;
 using SonarPing.Models;
 using SonarPing.Services;
+using Windows.ApplicationModel.DataTransfer;
 using Windows.Storage.Pickers;
+using Windows.Storage.Streams;
 using Windows.UI;
 using WinRT.Interop;
 
@@ -124,12 +127,14 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         }
     }
 
+    public bool CanExport => CanExportSelectedCharts();
+
     public string ExportButtonLabel
     {
         get
         {
             var selected = ChartCards.Count(c => c.Host.IsSelectedForExport);
-            return selected > 0 ? $"Export ({selected})…" : "Export…";
+            return selected > 0 ? $"Export ({selected})" : "Export";
         }
     }
 
@@ -202,7 +207,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         }
 
         ThemeRequested?.Invoke(this, AppTheme);
-        ExportSelectedChartsCommand.NotifyCanExecuteChanged();
+        NotifyExportCommandsChanged();
     }
 
     private void LoadSettingsIntoViewModel(AppSettings settings)
@@ -341,7 +346,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         OnPropertyChanged(nameof(HasChartCards));
         OnPropertyChanged(nameof(HasNoChartCards));
         OnPropertyChanged(nameof(ExportButtonLabel));
-        ExportSelectedChartsCommand.NotifyCanExecuteChanged();
+        NotifyExportCommandsChanged();
         RefreshStatusMetrics();
     }
 
@@ -785,6 +790,21 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     private bool CanExportSelectedCharts() => !IsExporting && _window is not null && ChartCards.Count > 0;
 
+    private void NotifyExportCommandsChanged()
+    {
+        OnPropertyChanged(nameof(CanExport));
+        ExportSelectedChartsCommand.NotifyCanExecuteChanged();
+        ExportChartImageCommand.NotifyCanExecuteChanged();
+        CopyChartImageCommand.NotifyCanExecuteChanged();
+    }
+
+    private List<HostChartViewModel> GetExportTargetCharts()
+    {
+        // Export explicitly checked charts; if none checked, default to all currently charted hosts.
+        var selected = ChartCards.Where(c => c.Host.IsSelectedForExport).ToList();
+        return selected.Count > 0 ? selected : ChartCards.ToList();
+    }
+
     [RelayCommand(CanExecute = nameof(CanExportSelectedCharts))]
     private async Task ExportSelectedChartsAsync()
     {
@@ -796,17 +816,9 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         try
         {
             IsExporting = true;
-            ExportSelectedChartsCommand.NotifyCanExecuteChanged();
+            NotifyExportCommandsChanged();
 
-            // Export explicitly checked charts; if none checked, default to all currently charted hosts.
-            var targetHosts = ChartCards
-                .Where(c => c.Host.IsSelectedForExport)
-                .Select(c => c.Host.Config)
-                .ToList();
-            if (targetHosts.Count == 0)
-            {
-                targetHosts = ChartCards.Select(c => c.Host.Config).ToList();
-            }
+            var targetHosts = GetExportTargetCharts().Select(c => c.Host.Config).ToList();
 
             var useLocalTime = false;
             if (_window.Content?.XamlRoot is { } xamlRoot)
@@ -866,8 +878,205 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         finally
         {
             IsExporting = false;
-            ExportSelectedChartsCommand.NotifyCanExecuteChanged();
+            NotifyExportCommandsChanged();
         }
+    }
+
+    [RelayCommand(CanExecute = nameof(CanExportSelectedCharts))]
+    private async Task ExportChartImageAsync()
+    {
+        if (_window is null || IsExporting || ChartCards.Count == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            IsExporting = true;
+            NotifyExportCommandsChanged();
+
+            // Capture before opening the picker so live charts don't drift while browsing folders.
+            var capture = CaptureTargetChartSlices();
+            if (capture.Slices.Count == 0)
+            {
+                StatusText = "No chart visuals available to export.";
+                return;
+            }
+
+            var picker = new FileSavePicker();
+            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(_window));
+            picker.SuggestedStartLocation = PickerLocationId.PicturesLibrary;
+            var namePart = capture.Slices.Count == 1
+                ? SanitizeFileNamePart(capture.Slices[0].DisplayName)
+                : "charts";
+            picker.SuggestedFileName = $"sonarping-{namePart}-{DateTime.Now:yyyyMMdd-HHmmss}";
+            picker.FileTypeChoices.Add("PNG image", [".png"]);
+            picker.FileTypeChoices.Add("JPEG image", [".jpg", ".jpeg"]);
+
+            var file = await picker.PickSaveFileAsync();
+            if (file is null)
+            {
+                return;
+            }
+
+            var ext = Path.GetExtension(file.Path).ToLowerInvariant();
+            var format = ext is ".jpg" or ".jpeg" ? SKEncodedImageFormat.Jpeg : SKEncodedImageFormat.Png;
+            var imageBytes = await Task.Run(() =>
+                ChartImageComposer.Compose(capture.Slices, capture.FromUtc, capture.ToUtc, capture.IsDarkTheme, format));
+
+            await File.WriteAllBytesAsync(file.Path, imageBytes);
+
+            var count = capture.Slices.Count;
+            StatusText = $"Saved {file.Name} ({count} chart{(count == 1 ? string.Empty : "s")})";
+            DiagnosticsSink.Add(
+                DiagnosticSeverity.Info,
+                "App",
+                $"Saved chart image {file.Name} ({count} host{(count == 1 ? string.Empty : "s")})");
+        }
+        catch (Exception ex)
+        {
+            StatusText = $"Image export failed: {ex.Message}";
+            DiagnosticsSink.Add(DiagnosticSeverity.Error, "App", $"Image export failed: {ex.Message}");
+        }
+        finally
+        {
+            IsExporting = false;
+            NotifyExportCommandsChanged();
+        }
+    }
+
+    [RelayCommand(CanExecute = nameof(CanExportSelectedCharts))]
+    private async Task CopyChartImageAsync()
+    {
+        if (_window is null || IsExporting || ChartCards.Count == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            IsExporting = true;
+            NotifyExportCommandsChanged();
+
+            var capture = CaptureTargetChartSlices();
+            if (capture.Slices.Count == 0)
+            {
+                StatusText = "No chart visuals available to copy.";
+                return;
+            }
+
+            var pngBytes = await Task.Run(() =>
+                ChartImageComposer.Compose(capture.Slices, capture.FromUtc, capture.ToUtc, capture.IsDarkTheme, SKEncodedImageFormat.Png));
+
+            var stream = new InMemoryRandomAccessStream();
+            using (var writer = new DataWriter(stream.GetOutputStreamAt(0)))
+            {
+                writer.WriteBytes(pngBytes);
+                await writer.StoreAsync();
+                writer.DetachStream();
+            }
+
+            stream.Seek(0);
+            var package = new DataPackage();
+            package.SetBitmap(RandomAccessStreamReference.CreateFromStream(stream));
+            Clipboard.SetContent(package);
+            try
+            {
+                Clipboard.Flush();
+            }
+            catch
+            {
+                // Keep live clipboard data if another process temporarily holds the clipboard.
+            }
+
+            var count = capture.Slices.Count;
+            StatusText = $"Copied chart image to clipboard ({count} chart{(count == 1 ? string.Empty : "s")})";
+            DiagnosticsSink.Add(
+                DiagnosticSeverity.Info,
+                "App",
+                $"Copied chart image to clipboard ({count} host{(count == 1 ? string.Empty : "s")})");
+        }
+        catch (Exception ex)
+        {
+            StatusText = $"Copy image failed: {ex.Message}";
+            DiagnosticsSink.Add(DiagnosticSeverity.Error, "App", $"Copy image failed: {ex.Message}");
+        }
+        finally
+        {
+            IsExporting = false;
+            NotifyExportCommandsChanged();
+        }
+    }
+
+    private (List<ChartImageSlice> Slices, DateTimeOffset FromUtc, DateTimeOffset ToUtc, bool IsDarkTheme) CaptureTargetChartSlices()
+    {
+        var targets = GetExportTargetCharts();
+        var fromUtc = Timeline.ViewportStart;
+        var toUtc = Timeline.ViewportEnd;
+        var isDark = targets.Count > 0 && targets[0].IsDarkTheme;
+        var width = targets.Count > 0 ? targets.Max(c => c.PreferredExportWidth) : 1200;
+
+        var slices = new List<ChartImageSlice>(targets.Count);
+        foreach (var card in targets)
+        {
+            var height = card.PreferredExportHeight;
+            var png = card.CapturePlotPng(width, height);
+            if (png is null)
+            {
+                continue;
+            }
+
+            var c = card.Host.StatusBrush.Color;
+            var argb = ((uint)c.A << 24) | ((uint)c.R << 16) | ((uint)c.G << 8) | c.B;
+            var endpoint = string.IsNullOrWhiteSpace(card.Host.ResolvedIp)
+                ? card.Host.Address
+                : card.Host.ResolvedIp;
+
+            slices.Add(new ChartImageSlice(
+                card.Host.DisplayName,
+                card.Host.ProbeTag,
+                endpoint,
+                card.ViewportStatsText,
+                argb,
+                png,
+                width,
+                height));
+        }
+
+        return (slices, fromUtc, toUtc, isDark);
+    }
+
+    private static string SanitizeFileNamePart(string value)
+    {
+        var invalid = Path.GetInvalidFileNameChars();
+        var chars = new char[value.Length];
+        var len = 0;
+        var prevDash = false;
+        foreach (var ch in value.Trim())
+        {
+            var isBad = char.IsWhiteSpace(ch) || Array.IndexOf(invalid, ch) >= 0;
+            if (isBad)
+            {
+                if (!prevDash && len > 0)
+                {
+                    chars[len++] = '-';
+                    prevDash = true;
+                }
+            }
+            else
+            {
+                chars[len++] = ch;
+                prevDash = false;
+            }
+
+            if (len >= 40)
+            {
+                break;
+            }
+        }
+
+        var result = new string(chars, 0, len).Trim('-');
+        return string.IsNullOrEmpty(result) ? "chart" : result;
     }
 
     private void RefreshStatusMetrics()
