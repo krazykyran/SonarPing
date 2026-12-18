@@ -1,16 +1,19 @@
 # SonarPing
 
-WinUI 3 desktop app that pings a single host every 5 seconds, stores results in local SQLite, and shows a live RTT chart plus a diagnostics log.
+WinUI 3 multi-host network monitoring workbench for Windows. Probe many targets concurrently (ICMP, TCP, DNS, NTP, SNMPv2c, HTTP/S, gRPC), chart RTT on a synchronized timeline, and keep a signal-only diagnostics log — all backed by a local SQLite profile.
+
+**Version 1.0.0** · Kyran McGlasson · McGlasson Gowling Pty Ltd
 
 ## Features
 
-- Auto-starts monitoring on launch (saved host from settings)
-- Fluent ScottPlot chart with **10m / 1h / 4h** windows, Live follow, and horizontal pan
-- Outage bands (failed/timed-out pings) and grey no-data gaps (monitoring stopped)
-- High-latency warnings when RTT exceeds the configured threshold (default **200 ms**)
-- Diagnostics pane with severity filters, search, pause, and clear
-- Dev helpers: queue simulated packet loss or 2× latency on upcoming real ICMP pings
-- System tray (minimize / close to tray), outage & recovery toasts, viewport export (JSON / CSV)
+- **Multi-host workbench** — Hosts pane, synced multi-chart stack, diagnostics pane, toolbar, status bar (`File | Edit | View | Tools | Help`)
+- **Probes** — ICMP, TCP port, DNS, NTP, SNMPv2c, HTTP/S, gRPC
+  - **Starlink Dishy PoP** — `get_status` PoP latency (aligned with [starlink-grpc-tools](https://github.com/sparky8512/starlink-grpc-tools) outage semantics); default poll every 5 s
+  - **gRPC Health Check** — standard `grpc.health.v1` for other servers
+- **Charts** — Shared 10m / 1h / 4h / 24h / 7d windows, Live follow, outage & no-data bands, high-latency markers, hover tooltips
+- **Export** — Sample CSV/JSON (local or UTC); chart image PNG/JPEG; copy chart image to clipboard; import/export host lists as JSON
+- **Diagnostics** — Connected / outage / recovery / high-latency only; **Latest** jump; click a row to center the timeline and scroll to that host’s chart
+- **Desktop** — System tray (minimize/close to tray), outage/recovery toasts (quiet when the window is visible), window placement restore, single-instance activate-existing
 
 ## Requirements
 
@@ -22,8 +25,8 @@ WinUI 3 desktop app that pings a single host every 5 seconds, stores results in 
 
 ```powershell
 cd src/SonarPing
-dotnet build
-dotnet run
+dotnet build -c Release
+dotnet run -c Release
 ```
 
 ## Publish (single EXE)
@@ -35,25 +38,34 @@ cd src/SonarPing
 dotnet publish -c Release -r win-x64 --self-contained true
 ```
 
-Output lands under `bin/Release/.../publish/` (also mirrored under the repo `publish/` folder when you publish there).
+Output under `bin/Release/.../publish/`.
 
 ## Data
 
-SQLite database and settings live under:
+One SQLite database holds settings, hosts, ping samples, and diagnostics:
 
-`%LocalAppData%\SonarPing\`
+`%LocalAppData%\SonarPing\sonarping.db`
+
+JSON is used only for **Import / Export Hosts** (portable host lists), not as the live settings store.
 
 ## Project layout
 
 ```
 SonarPing/
-  PLAN-stage0.md          # stage-0 decisions and shipped scope
-  LICENSE                 # MIT
-  src/SonarPing/          # WinUI 3 app (MVVM)
-    Data/                 # SQLite + repositories
-    Services/             # PingService, EventDetector
-    ViewModels/           # Main, Chart, Diagnostics
+  PLAN-stage0.md / PLAN-stage1.md / PLAN-stage2.md
+  LICENSE
+  src/SonarPing/                 # WinUI 3 app (MVVM)
+    Controls/                    # Chart cards, pane splitters
+    Data/                        # SQLite + repositories
+    Dialogs/                     # Host editor, app settings
+    Services/                    # Coordinator, probes, tray, export, settings
+    ViewModels/
 ```
+
+## Docs
+
+- [PLAN-stage2.md](PLAN-stage2.md) — Stage 2 as-built scope and decisions
+- [PLAN-stage1.md](PLAN-stage1.md) / [PLAN-stage0.md](PLAN-stage0.md) — earlier stages
 
 ## License
 
