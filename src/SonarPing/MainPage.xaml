@@ -78,6 +78,26 @@
             <Setter Property="Background" Value="{ThemeResource AccentFillColorDefaultBrush}" />
             <Setter Property="Foreground" Value="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
         </Style>
+
+        <Style
+            x:Key="StartStopRunningButtonStyle"
+            TargetType="Button"
+            BasedOn="{StaticResource AccentButtonStyle}">
+            <Setter Property="Padding" Value="8,5" />
+            <Setter Property="MinHeight" Value="30" />
+            <Setter Property="CornerRadius" Value="4" />
+        </Style>
+
+        <Style
+            x:Key="StartStopStoppedButtonStyle"
+            TargetType="Button"
+            BasedOn="{StaticResource DefaultButtonStyle}">
+            <Setter Property="Padding" Value="8,5" />
+            <Setter Property="MinHeight" Value="30" />
+            <Setter Property="CornerRadius" Value="4" />
+            <Setter Property="Background" Value="{ThemeResource SubtleFillColorSecondaryBrush}" />
+            <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+        </Style>
     </Page.Resources>
 
     <Grid>
@@ -103,16 +123,7 @@
             <MenuBar Padding="4,0">
                 <!-- FILE -->
                 <MenuBarItem Title="File">
-                    <MenuFlyoutItem Text="New Workspace" Command="{x:Bind ViewModel.NewWorkspaceCommand}">
-                        <MenuFlyoutItem.Icon>
-                            <FontIcon Glyph="&#xE8A5;" />
-                        </MenuFlyoutItem.Icon>
-                        <MenuFlyoutItem.KeyboardAccelerators>
-                            <KeyboardAccelerator Key="N" Modifiers="Control" />
-                        </MenuFlyoutItem.KeyboardAccelerators>
-                    </MenuFlyoutItem>
-
-                    <MenuFlyoutItem Text="Open…" Command="{x:Bind ViewModel.OpenWorkspaceCommand}">
+                    <MenuFlyoutItem Text="Import Hosts…" Command="{x:Bind ViewModel.ImportHostsCommand}">
                         <MenuFlyoutItem.Icon>
                             <FontIcon Glyph="&#xE8E5;" />
                         </MenuFlyoutItem.Icon>
@@ -121,29 +132,18 @@
                         </MenuFlyoutItem.KeyboardAccelerators>
                     </MenuFlyoutItem>
 
-                    <MenuFlyoutSeparator />
-
-                    <MenuFlyoutItem Text="Save" Command="{x:Bind ViewModel.SaveWorkspaceCommand}">
+                    <MenuFlyoutItem Text="Export Hosts…" Command="{x:Bind ViewModel.ExportHostsCommand}">
                         <MenuFlyoutItem.Icon>
-                            <FontIcon Glyph="&#xE74E;" />
+                            <FontIcon Glyph="&#xE792;" />
                         </MenuFlyoutItem.Icon>
                         <MenuFlyoutItem.KeyboardAccelerators>
                             <KeyboardAccelerator Key="S" Modifiers="Control" />
                         </MenuFlyoutItem.KeyboardAccelerators>
                     </MenuFlyoutItem>
 
-                    <MenuFlyoutItem Text="Save As…" Command="{x:Bind ViewModel.SaveWorkspaceAsCommand}">
-                        <MenuFlyoutItem.Icon>
-                            <FontIcon Glyph="&#xE792;" />
-                        </MenuFlyoutItem.Icon>
-                        <MenuFlyoutItem.KeyboardAccelerators>
-                            <KeyboardAccelerator Key="S" Modifiers="Control,Shift" />
-                        </MenuFlyoutItem.KeyboardAccelerators>
-                    </MenuFlyoutItem>
-
                     <MenuFlyoutSeparator />
 
-                    <MenuFlyoutItem Text="Export Selected Charts…" Command="{x:Bind ViewModel.ExportSelectedChartsCommand}">
+                    <MenuFlyoutItem Text="Export Data (CSV / JSON)…" Command="{x:Bind ViewModel.ExportSelectedChartsCommand}">
                         <MenuFlyoutItem.Icon>
                             <FontIcon Glyph="&#xEDE1;" />
                         </MenuFlyoutItem.Icon>
@@ -152,11 +152,60 @@
                         </MenuFlyoutItem.KeyboardAccelerators>
                     </MenuFlyoutItem>
 
+                    <MenuFlyoutItem Text="Save Chart Image (PNG / JPG)…" Command="{x:Bind ViewModel.ExportChartImageCommand}">
+                        <MenuFlyoutItem.Icon>
+                            <FontIcon Glyph="&#xEB9F;" />
+                        </MenuFlyoutItem.Icon>
+                        <MenuFlyoutItem.KeyboardAccelerators>
+                            <KeyboardAccelerator Key="E" Modifiers="Control,Shift" />
+                        </MenuFlyoutItem.KeyboardAccelerators>
+                    </MenuFlyoutItem>
+
                     <MenuFlyoutSeparator />
 
                     <MenuFlyoutItem Text="Exit" Click="OnExitClick">
                         <MenuFlyoutItem.Icon>
                             <FontIcon Glyph="&#xE7E8;" />
+                        </MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
+                </MenuBarItem>
+
+                <!-- EDIT -->
+                <MenuBarItem Title="Edit">
+                    <MenuFlyoutItem Text="Select All Charts" Command="{x:Bind ViewModel.SelectAllChartsCommand}">
+                        <MenuFlyoutItem.Icon>
+                            <FontIcon Glyph="&#xE8B3;" />
+                        </MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
+
+                    <MenuFlyoutItem Text="Copy Chart Image" Command="{x:Bind ViewModel.CopyChartImageCommand}">
+                        <MenuFlyoutItem.Icon>
+                            <FontIcon Glyph="&#xE8C8;" />
+                        </MenuFlyoutItem.Icon>
+                        <MenuFlyoutItem.KeyboardAccelerators>
+                            <KeyboardAccelerator Key="C" Modifiers="Control,Shift" />
+                        </MenuFlyoutItem.KeyboardAccelerators>
+                    </MenuFlyoutItem>
+
+                    <MenuFlyoutSeparator />
+
+                    <MenuFlyoutItem Text="Host Properties…" Click="OnEditSelectedHostClick">
+                        <MenuFlyoutItem.Icon>
+                            <FontIcon Glyph="&#xE946;" />
+                        </MenuFlyoutItem.Icon>
+                        <MenuFlyoutItem.KeyboardAccelerators>
+                            <KeyboardAccelerator Key="F4" />
+                        </MenuFlyoutItem.KeyboardAccelerators>
+                    </MenuFlyoutItem>
+
+                    <MenuFlyoutSeparator />
+
+                    <MenuFlyoutItem
+                        x:Name="AppSettingsMenuItem"
+                        Text="App Settings…"
+                        Click="OnAppSettingsClick">
+                        <MenuFlyoutItem.Icon>
+                            <FontIcon Glyph="&#xE713;" />
                         </MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
                 </MenuBarItem>
@@ -186,23 +235,6 @@
                     <ToggleMenuFlyoutItem
                         Text="Status Bar"
                         IsChecked="{x:Bind ViewModel.IsStatusBarVisible, Mode=TwoWay}" />
-
-                    <MenuFlyoutSeparator />
-
-                    <MenuFlyoutItem Text="Properties…" Click="OnEditSelectedHostClick">
-                        <MenuFlyoutItem.Icon>
-                            <FontIcon Glyph="&#xE946;" />
-                        </MenuFlyoutItem.Icon>
-                        <MenuFlyoutItem.KeyboardAccelerators>
-                            <KeyboardAccelerator Key="F4" />
-                        </MenuFlyoutItem.KeyboardAccelerators>
-                    </MenuFlyoutItem>
-
-                    <MenuFlyoutItem Text="App Settings…" Click="OnAppSettingsClick">
-                        <MenuFlyoutItem.Icon>
-                            <FontIcon Glyph="&#xE713;" />
-                        </MenuFlyoutItem.Icon>
-                    </MenuFlyoutItem>
 
                     <MenuFlyoutSeparator />
 
@@ -237,14 +269,47 @@
                     </MenuFlyoutItem>
                 </MenuBarItem>
 
-                <!-- HELP -->
-                <MenuBarItem Title="Help">
+                <!-- TOOLS -->
+                <MenuBarItem Title="Tools">
+                    <MenuFlyoutItem
+                        Text="{x:Bind ViewModel.StartStopLabel, Mode=OneWay}"
+                        Command="{x:Bind ViewModel.ToggleMonitoringCommand}">
+                        <MenuFlyoutItem.Icon>
+                            <FontIcon Glyph="{x:Bind ViewModel.StartStopGlyph, Mode=OneWay}" />
+                        </MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
+
+                    <MenuFlyoutSeparator />
+
+                    <MenuFlyoutItem Text="Simulate Loss (+5)" Command="{x:Bind ViewModel.SimulateLossOnSelectedCommand}">
+                        <MenuFlyoutItem.Icon>
+                            <FontIcon Glyph="&#xEA39;" />
+                        </MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
+
+                    <MenuFlyoutItem Text="Simulate Latency (+5)" Command="{x:Bind ViewModel.SimulateLatencyOnSelectedCommand}">
+                        <MenuFlyoutItem.Icon>
+                            <FontIcon Glyph="&#xE7BA;" />
+                        </MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
+
+                    <MenuFlyoutSeparator />
+
+                    <MenuFlyoutItem Text="Test Tray Notification" Command="{x:Bind ViewModel.TestTrayNotificationCommand}">
+                        <MenuFlyoutItem.Icon>
+                            <FontIcon Glyph="&#xEA8F;" />
+                        </MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
+
                     <MenuFlyoutItem Text="Open Data Folder" Click="OnOpenDataFolderClick">
                         <MenuFlyoutItem.Icon>
                             <FontIcon Glyph="&#xE8B7;" />
                         </MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
-                    <MenuFlyoutSeparator />
+                </MenuBarItem>
+
+                <!-- HELP -->
+                <MenuBarItem Title="Help">
                     <MenuFlyoutItem Text="About SonarPing" Click="OnAboutClick">
                         <MenuFlyoutItem.Icon>
                             <FontIcon Glyph="&#xE946;" />
@@ -264,131 +329,210 @@
             BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
             BorderThickness="0,0,0,1"
             Visibility="{x:Bind BoolToVis(ViewModel.IsToolbarVisible), Mode=OneWay}">
-            <Grid>
+            <Grid ColumnSpacing="12">
                 <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
                 <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                    <Button
-                        Style="{StaticResource ToolbarButtonStyle}"
-                        Command="{x:Bind ViewModel.OpenWorkspaceCommand}"
-                        ToolTipService.ToolTip="Open host workspace (Ctrl+O)">
-                        <StackPanel Orientation="Horizontal" Spacing="6">
-                            <FontIcon FontSize="13" Glyph="&#xE8E5;" />
-                            <TextBlock FontSize="12" Text="Open" />
-                        </StackPanel>
-                    </Button>
-
-                    <Button
-                        Style="{StaticResource ToolbarButtonStyle}"
-                        Command="{x:Bind ViewModel.SaveWorkspaceCommand}"
-                        ToolTipService.ToolTip="Save host workspace (Ctrl+S)">
-                        <StackPanel Orientation="Horizontal" Spacing="6">
-                            <FontIcon FontSize="13" Glyph="&#xE74E;" />
-                            <TextBlock FontSize="12" Text="Save" />
-                        </StackPanel>
-                    </Button>
-
-                    <Rectangle Width="1" Height="18" Margin="4,0" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
-
-                    <Button
-                        Style="{StaticResource ToolbarButtonStyle}"
-                        Click="OnAddHostClick"
-                        ToolTipService.ToolTip="Add a new host to monitor">
-                        <StackPanel Orientation="Horizontal" Spacing="6">
-                            <FontIcon FontSize="13" Glyph="&#xE710;" />
-                            <TextBlock FontSize="12" Text="Add Host" />
-                        </StackPanel>
-                    </Button>
-
-                    <Button
-                        Style="{StaticResource ToolbarButtonStyle}"
-                        Click="OnEditSelectedHostClick"
-                        ToolTipService.ToolTip="Edit selected host properties (F4)">
-                        <StackPanel Orientation="Horizontal" Spacing="6">
-                            <FontIcon FontSize="13" Glyph="&#xE70F;" />
-                            <TextBlock FontSize="12" Text="Properties" />
-                        </StackPanel>
-                    </Button>
-
-                    <Rectangle Width="1" Height="18" Margin="4,0" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
-
-                    <Button
-                        Style="{StaticResource AccentButtonStyle}"
-                        Padding="10,4"
-                        MinHeight="28"
-                        Command="{x:Bind ViewModel.ToggleMonitoringCommand}"
-                        ToolTipService.ToolTip="Start or stop monitoring all enabled hosts">
-                        <StackPanel Orientation="Horizontal" Spacing="6">
-                            <FontIcon FontSize="12" Glyph="{x:Bind ViewModel.StartStopGlyph, Mode=OneWay}" />
-                            <TextBlock FontSize="12" Text="{x:Bind ViewModel.StartStopLabel, Mode=OneWay}" />
-                        </StackPanel>
-                    </Button>
-
-                    <Button
-                        Style="{StaticResource ToolbarButtonStyle}"
-                        ToolTipService.ToolTip="Simulate loss or high latency on selected host">
-                        <Button.Flyout>
-                            <MenuFlyout Placement="Bottom">
-                                <MenuFlyoutItem
-                                    Text="Simulate loss (+5 probes on selected host)"
-                                    Command="{x:Bind ViewModel.SimulateLossOnSelectedCommand}">
-                                    <MenuFlyoutItem.Icon>
-                                        <FontIcon Glyph="&#xEA39;" />
-                                    </MenuFlyoutItem.Icon>
-                                </MenuFlyoutItem>
-                                <MenuFlyoutItem
-                                    Text="Simulate high latency (+5 probes on selected host)"
-                                    Command="{x:Bind ViewModel.SimulateLatencyOnSelectedCommand}">
-                                    <MenuFlyoutItem.Icon>
-                                        <FontIcon Glyph="&#xE7BA;" />
-                                    </MenuFlyoutItem.Icon>
-                                </MenuFlyoutItem>
-                            </MenuFlyout>
-                        </Button.Flyout>
-                        <StackPanel Orientation="Horizontal" Spacing="5">
-                            <FontIcon FontSize="13" Glyph="&#xE9D9;" />
-                            <TextBlock FontSize="12" Text="Simulate" />
-                            <FontIcon FontSize="9" Glyph="&#xE70D;" />
-                        </StackPanel>
-                    </Button>
-
-                    <Rectangle Width="1" Height="18" Margin="4,0" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
-
-                    <Button
-                        Style="{StaticResource ToolbarButtonStyle}"
-                        Command="{x:Bind ViewModel.ExportSelectedChartsCommand}"
-                        ToolTipService.ToolTip="Export visible viewport samples for selected (or all charted) hosts">
-                        <StackPanel Orientation="Horizontal" Spacing="6">
-                            <FontIcon FontSize="13" Glyph="&#xEDE1;" />
-                            <TextBlock FontSize="12" Text="{x:Bind ViewModel.ExportButtonLabel, Mode=OneWay}" />
-                        </StackPanel>
-                    </Button>
-                </StackPanel>
-
-                <!-- Right-aligned pane toggles + settings -->
-                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
                     <ToggleButton
                         Style="{StaticResource ToolbarToggleButtonStyle}"
                         IsChecked="{x:Bind ViewModel.IsLeftPaneVisible, Mode=TwoWay}"
                         ToolTipService.ToolTip="Toggle Hosts Pane (Ctrl+B)">
                         <FontIcon FontSize="14" Glyph="&#xE89F;" />
                     </ToggleButton>
-                    <ToggleButton
-                        Style="{StaticResource ToolbarToggleButtonStyle}"
-                        IsChecked="{x:Bind ViewModel.IsDiagnosticsPaneVisible, Mode=TwoWay}"
-                        ToolTipService.ToolTip="Toggle Diagnostics Pane (Ctrl+J)">
-                        <FontIcon FontSize="14" Glyph="&#xE756;" />
-                    </ToggleButton>
+
+                    <Rectangle Width="1" Height="18" Margin="4,0" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
+
+                    <Button
+                        Style="{StaticResource ToolbarButtonStyle}"
+                        Command="{x:Bind ViewModel.ImportHostsCommand}"
+                        ToolTipService.ToolTip="Import hosts from JSON (Ctrl+O)">
+                        <FontIcon FontSize="14" Glyph="&#xE8E5;" />
+                    </Button>
+
+                    <Button
+                        Style="{StaticResource ToolbarButtonStyle}"
+                        Command="{x:Bind ViewModel.ExportHostsCommand}"
+                        ToolTipService.ToolTip="Export hosts to JSON (Ctrl+S)">
+                        <FontIcon FontSize="14" Glyph="&#xE792;" />
+                    </Button>
+
                     <Button
                         Style="{StaticResource ToolbarButtonStyle}"
                         Click="OnAppSettingsClick"
                         ToolTipService.ToolTip="App Settings">
                         <FontIcon FontSize="14" Glyph="&#xE713;" />
                     </Button>
+
+                    <Rectangle Width="1" Height="18" Margin="4,0" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
+
+                    <Button
+                        x:Name="StartStopButton"
+                        Style="{StaticResource StartStopStoppedButtonStyle}"
+                        Command="{x:Bind ViewModel.ToggleMonitoringCommand}"
+                        AutomationProperties.Name="{x:Bind ViewModel.StartStopLabel, Mode=OneWay}"
+                        ToolTipService.ToolTip="Toggle start all / stop all monitoring">
+                        <FontIcon FontSize="14" Glyph="&#xE768;" />
+                    </Button>
                 </StackPanel>
+
+                <!-- Zoom presets, pan & live -->
+                <StackPanel
+                    Grid.Column="1"
+                    Orientation="Horizontal"
+                    Spacing="8"
+                    VerticalAlignment="Center"
+                    HorizontalAlignment="Center">
+                    <!-- Zoom Presets: 10m | 1h | 4h | 24h | 7d -->
+                    <Border
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1"
+                        CornerRadius="4">
+                        <StackPanel Orientation="Horizontal" Spacing="0">
+                            <Button
+                                x:Name="Zoom10mButton"
+                                Style="{StaticResource ZoomSegmentButtonStyle}"
+                                CornerRadius="3,0,0,3"
+                                Click="ZoomSegment_Click"
+                                Tag="10m"
+                                Content="10m"
+                                ToolTipService.ToolTip="10 minute window" />
+                            <Rectangle Width="1" VerticalAlignment="Stretch" Fill="{ThemeResource CardStrokeColorDefaultBrush}" />
+                            <Button
+                                x:Name="Zoom1hButton"
+                                Style="{StaticResource ZoomSegmentButtonStyle}"
+                                CornerRadius="0"
+                                Click="ZoomSegment_Click"
+                                Tag="1h"
+                                Content="1h"
+                                ToolTipService.ToolTip="1 hour window" />
+                            <Rectangle Width="1" VerticalAlignment="Stretch" Fill="{ThemeResource CardStrokeColorDefaultBrush}" />
+                            <Button
+                                x:Name="Zoom4hButton"
+                                Style="{StaticResource ZoomSegmentButtonStyle}"
+                                CornerRadius="0"
+                                Click="ZoomSegment_Click"
+                                Tag="4h"
+                                Content="4h"
+                                ToolTipService.ToolTip="4 hour window" />
+                            <Rectangle Width="1" VerticalAlignment="Stretch" Fill="{ThemeResource CardStrokeColorDefaultBrush}" />
+                            <Button
+                                x:Name="Zoom24hButton"
+                                Style="{StaticResource ZoomSegmentButtonStyle}"
+                                CornerRadius="0"
+                                Click="ZoomSegment_Click"
+                                Tag="24h"
+                                Content="24h"
+                                ToolTipService.ToolTip="24 hour window" />
+                            <Rectangle Width="1" VerticalAlignment="Stretch" Fill="{ThemeResource CardStrokeColorDefaultBrush}" />
+                            <Button
+                                x:Name="Zoom7dButton"
+                                Style="{StaticResource ZoomSegmentButtonStyle}"
+                                CornerRadius="0,3,3,0"
+                                Click="ZoomSegment_Click"
+                                Tag="7d"
+                                Content="7d"
+                                ToolTipService.ToolTip="7 day window" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Pan & Live -->
+                    <Border
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1"
+                        CornerRadius="4">
+                        <StackPanel Orientation="Horizontal" Spacing="0">
+                            <Button
+                                Style="{StaticResource ZoomSegmentButtonStyle}"
+                                CornerRadius="3,0,0,3"
+                                MinWidth="34"
+                                Command="{x:Bind ViewModel.Timeline.PanLeftCommand}"
+                                ToolTipService.ToolTip="Pan left one window">
+                                <FontIcon FontSize="13" Glyph="&#xE76B;" />
+                            </Button>
+                            <Rectangle Width="1" VerticalAlignment="Stretch" Fill="{ThemeResource CardStrokeColorDefaultBrush}" />
+                            <Button
+                                Style="{StaticResource ZoomSegmentButtonStyle}"
+                                CornerRadius="0"
+                                MinWidth="34"
+                                Command="{x:Bind ViewModel.Timeline.PanRightCommand}"
+                                ToolTipService.ToolTip="Pan right one window">
+                                <FontIcon FontSize="13" Glyph="&#xE76C;" />
+                            </Button>
+                            <Rectangle Width="1" VerticalAlignment="Stretch" Fill="{ThemeResource CardStrokeColorDefaultBrush}" />
+                            <Button
+                                Style="{StaticResource ZoomSegmentButtonStyle}"
+                                CornerRadius="0,3,3,0"
+                                MinWidth="34"
+                                Background="{ThemeResource AccentFillColorDefaultBrush}"
+                                Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
+                                Command="{x:Bind ViewModel.Timeline.GoLiveCommand}"
+                                ToolTipService.ToolTip="Jump to live — latest data on the right">
+                                <FontIcon
+                                    FontSize="13"
+                                    Glyph="&#xEBE7;"
+                                    Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
+                            </Button>
+                        </StackPanel>
+                    </Border>
+
+                    <Button
+                        Style="{StaticResource ToolbarButtonStyle}"
+                        FontSize="12"
+                        Command="{x:Bind ViewModel.SelectAllChartsCommand}"
+                        Content="Select All"
+                        ToolTipService.ToolTip="Toggle select all / none charted hosts for Export" />
+
+                    <Button
+                        Style="{StaticResource ToolbarButtonStyle}"
+                        IsEnabled="{x:Bind ViewModel.CanExport, Mode=OneWay}"
+                        ToolTipService.ToolTip="Export checked charts (or all charted hosts) as image or CSV/JSON">
+                        <Button.Flyout>
+                            <MenuFlyout Placement="Bottom">
+                                <MenuFlyoutItem
+                                    Text="Save Chart Image (PNG / JPG)…"
+                                    Command="{x:Bind ViewModel.ExportChartImageCommand}">
+                                    <MenuFlyoutItem.Icon>
+                                        <FontIcon Glyph="&#xEB9F;" />
+                                    </MenuFlyoutItem.Icon>
+                                </MenuFlyoutItem>
+                                <MenuFlyoutItem
+                                    Text="Copy Chart Image to Clipboard"
+                                    Command="{x:Bind ViewModel.CopyChartImageCommand}">
+                                    <MenuFlyoutItem.Icon>
+                                        <FontIcon Glyph="&#xE8C8;" />
+                                    </MenuFlyoutItem.Icon>
+                                </MenuFlyoutItem>
+                                <MenuFlyoutSeparator />
+                                <MenuFlyoutItem
+                                    Text="Export Data (CSV / JSON)…"
+                                    Command="{x:Bind ViewModel.ExportSelectedChartsCommand}">
+                                    <MenuFlyoutItem.Icon>
+                                        <FontIcon Glyph="&#xEDE1;" />
+                                    </MenuFlyoutItem.Icon>
+                                </MenuFlyoutItem>
+                            </MenuFlyout>
+                        </Button.Flyout>
+                        <StackPanel Orientation="Horizontal" Spacing="5">
+                            <FontIcon FontSize="13" Glyph="&#xEDE1;" />
+                            <TextBlock FontSize="12" Text="{x:Bind ViewModel.ExportButtonLabel, Mode=OneWay}" />
+                            <FontIcon FontSize="9" Glyph="&#xE70D;" />
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+
+                <!-- Right-aligned diagnostics pane toggle -->
+                <ToggleButton
+                    Grid.Column="2"
+                    VerticalAlignment="Center"
+                    Style="{StaticResource ToolbarToggleButtonStyle}"
+                    IsChecked="{x:Bind ViewModel.IsDiagnosticsPaneVisible, Mode=TwoWay}"
+                    ToolTipService.ToolTip="Toggle Diagnostics Pane (Ctrl+J)">
+                    <FontIcon FontSize="14" Glyph="&#xE756;" />
+                </ToggleButton>
             </Grid>
         </Border>
 
@@ -442,8 +586,8 @@
                                 Padding="6,4"
                                 MinHeight="26"
                                 Click="OnAddHostClick"
-                                ToolTipService.ToolTip="Add Host">
-                                <FontIcon FontSize="12" Glyph="&#xE710;" />
+                                ToolTipService.ToolTip="Add a new host to monitor">
+                                <FontIcon FontSize="13" Glyph="&#xE710;" />
                             </Button>
                             <Button
                                 Style="{StaticResource ToolbarButtonStyle}"
@@ -470,6 +614,12 @@
                         Grid.Row="2"
                         Padding="4,0,4,8"
                         SelectionMode="Single"
+                        IsItemClickEnabled="True"
+                        ItemClick="OnHostsListItemClick"
+                        CanDragItems="{x:Bind ViewModel.CanReorderHosts, Mode=OneWay}"
+                        CanReorderItems="{x:Bind ViewModel.CanReorderHosts, Mode=OneWay}"
+                        AllowDrop="{x:Bind ViewModel.CanReorderHosts, Mode=OneWay}"
+                        DragItemsCompleted="OnHostsDragItemsCompleted"
                         ItemsSource="{x:Bind ViewModel.FilteredHosts, Mode=OneWay}"
                         SelectedItem="{x:Bind ViewModel.SelectedHost, Mode=TwoWay}"
                         DoubleTapped="OnHostsListDoubleTapped">
@@ -612,142 +762,22 @@
                     </Grid.RowDefinitions>
 
                     <!-- Shared Timeline Header -->
-                    <Grid Grid.Row="0">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-
+                    <Grid Grid.Row="0" MinHeight="28">
                         <TextBlock
-                            Grid.Column="0"
                             VerticalAlignment="Center"
                             HorizontalAlignment="Left"
-                            FontSize="12"
+                            FontSize="11"
                             Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                            Text="{x:Bind ViewModel.Timeline.ViewportStartLabel, Mode=OneWay}" />
-
-                        <StackPanel
-                            Grid.Column="1"
-                            Orientation="Horizontal"
-                            Spacing="8"
-                            VerticalAlignment="Center"
-                            HorizontalAlignment="Center">
-                            <!-- Zoom Presets: 10m | 1h | 4h | 24h | 7d -->
-                            <Border
-                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                                BorderThickness="1"
-                                CornerRadius="4">
-                                <StackPanel Orientation="Horizontal" Spacing="0">
-                                    <Button
-                                        x:Name="Zoom10mButton"
-                                        Style="{StaticResource ZoomSegmentButtonStyle}"
-                                        CornerRadius="3,0,0,3"
-                                        Click="ZoomSegment_Click"
-                                        Tag="10m"
-                                        Content="10m"
-                                        ToolTipService.ToolTip="10 minute window" />
-                                    <Rectangle Width="1" VerticalAlignment="Stretch" Fill="{ThemeResource CardStrokeColorDefaultBrush}" />
-                                    <Button
-                                        x:Name="Zoom1hButton"
-                                        Style="{StaticResource ZoomSegmentButtonStyle}"
-                                        CornerRadius="0"
-                                        Click="ZoomSegment_Click"
-                                        Tag="1h"
-                                        Content="1h"
-                                        ToolTipService.ToolTip="1 hour window" />
-                                    <Rectangle Width="1" VerticalAlignment="Stretch" Fill="{ThemeResource CardStrokeColorDefaultBrush}" />
-                                    <Button
-                                        x:Name="Zoom4hButton"
-                                        Style="{StaticResource ZoomSegmentButtonStyle}"
-                                        CornerRadius="0"
-                                        Click="ZoomSegment_Click"
-                                        Tag="4h"
-                                        Content="4h"
-                                        ToolTipService.ToolTip="4 hour window" />
-                                    <Rectangle Width="1" VerticalAlignment="Stretch" Fill="{ThemeResource CardStrokeColorDefaultBrush}" />
-                                    <Button
-                                        x:Name="Zoom24hButton"
-                                        Style="{StaticResource ZoomSegmentButtonStyle}"
-                                        CornerRadius="0"
-                                        Click="ZoomSegment_Click"
-                                        Tag="24h"
-                                        Content="24h"
-                                        ToolTipService.ToolTip="24 hour window" />
-                                    <Rectangle Width="1" VerticalAlignment="Stretch" Fill="{ThemeResource CardStrokeColorDefaultBrush}" />
-                                    <Button
-                                        x:Name="Zoom7dButton"
-                                        Style="{StaticResource ZoomSegmentButtonStyle}"
-                                        CornerRadius="0,3,3,0"
-                                        Click="ZoomSegment_Click"
-                                        Tag="7d"
-                                        Content="7d"
-                                        ToolTipService.ToolTip="7 day window" />
-                                </StackPanel>
-                            </Border>
-
-                            <!-- Pan & Live -->
-                            <Border
-                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                                BorderThickness="1"
-                                CornerRadius="4">
-                                <StackPanel Orientation="Horizontal" Spacing="0">
-                                    <Button
-                                        Style="{StaticResource ZoomSegmentButtonStyle}"
-                                        CornerRadius="3,0,0,3"
-                                        MinWidth="34"
-                                        Command="{x:Bind ViewModel.Timeline.PanLeftCommand}"
-                                        ToolTipService.ToolTip="Pan left one window">
-                                        <FontIcon FontSize="13" Glyph="&#xE76B;" />
-                                    </Button>
-                                    <Rectangle Width="1" VerticalAlignment="Stretch" Fill="{ThemeResource CardStrokeColorDefaultBrush}" />
-                                    <Button
-                                        Style="{StaticResource ZoomSegmentButtonStyle}"
-                                        CornerRadius="0"
-                                        MinWidth="34"
-                                        Command="{x:Bind ViewModel.Timeline.PanRightCommand}"
-                                        ToolTipService.ToolTip="Pan right one window">
-                                        <FontIcon FontSize="13" Glyph="&#xE76C;" />
-                                    </Button>
-                                    <Rectangle Width="1" VerticalAlignment="Stretch" Fill="{ThemeResource CardStrokeColorDefaultBrush}" />
-                                    <Button
-                                        Style="{StaticResource ZoomSegmentButtonStyle}"
-                                        CornerRadius="0,3,3,0"
-                                        MinWidth="34"
-                                        Background="{ThemeResource AccentFillColorDefaultBrush}"
-                                        Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
-                                        Command="{x:Bind ViewModel.Timeline.GoLiveCommand}"
-                                        ToolTipService.ToolTip="Jump to live — latest data on the right">
-                                        <FontIcon
-                                            FontSize="13"
-                                            Glyph="&#xEBE7;"
-                                            Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
-                                    </Button>
-                                </StackPanel>
-                            </Border>
-
-                            <Button
-                                Padding="8,5"
-                                FontSize="12"
-                                Command="{x:Bind ViewModel.SelectAllChartsCommand}"
-                                Content="Select"
-                                ToolTipService.ToolTip="Toggle select all / none charted hosts for Export" />
-
-                            <Button
-                                Padding="10,5"
-                                FontSize="12"
-                                Command="{x:Bind ViewModel.ExportSelectedChartsCommand}"
-                                Content="{x:Bind ViewModel.ExportButtonLabel, Mode=OneWay}"
-                                ToolTipService.ToolTip="Export visible viewport samples (checked charts, or all charted hosts)" />
-                        </StackPanel>
+                            Text="{x:Bind ViewModel.Timeline.ViewportStartLabel, Mode=OneWay}"
+                            TextWrapping="NoWrap" />
 
                         <TextBlock
-                            Grid.Column="2"
                             VerticalAlignment="Center"
                             HorizontalAlignment="Right"
-                            FontSize="12"
+                            FontSize="11"
                             Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                            Text="{x:Bind ViewModel.Timeline.ViewportEndLabel, Mode=OneWay}" />
+                            Text="{x:Bind ViewModel.Timeline.ViewportEndLabel, Mode=OneWay}"
+                            TextWrapping="NoWrap" />
                     </Grid>
 
                     <!-- Scrollable Chart Cards Stack -->
@@ -757,6 +787,7 @@
                             HorizontalScrollBarVisibility="Disabled"
                             Visibility="{x:Bind BoolToVis(ViewModel.HasChartCards), Mode=OneWay}">
                             <ItemsControl
+                                x:Name="ChartCardsItemsControl"
                                 ItemsSource="{x:Bind ViewModel.ChartCards, Mode=OneWay}"
                                 Padding="0,2,4,4">
                                 <ItemsControl.ItemTemplate>
@@ -879,16 +910,16 @@
                                     FontSize="12"
                                     PlaceholderText="Filter diagnostics..."
                                     Text="{x:Bind ViewModel.Diagnostics.DiagnosticSearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
-                                <ToggleButton
+                                <Button
                                     MinHeight="26"
                                     Padding="8,3"
-                                    IsChecked="{x:Bind ViewModel.Diagnostics.IsPaused, Mode=TwoWay}"
-                                    ToolTipService.ToolTip="Pause auto-scroll while reading">
+                                    Click="OnDiagnosticsLatestClick"
+                                    ToolTipService.ToolTip="Scroll to latest and resume auto-follow">
                                     <StackPanel Orientation="Horizontal" Spacing="5">
-                                        <FontIcon FontSize="12" Glyph="&#xE769;" />
-                                        <TextBlock FontSize="12" Text="{x:Bind ViewModel.Diagnostics.PauseLabel, Mode=OneWay}" />
+                                        <FontIcon FontSize="12" Glyph="&#xE74B;" />
+                                        <TextBlock FontSize="12" Text="Latest" />
                                     </StackPanel>
-                                </ToggleButton>
+                                </Button>
                                 <Button
                                     Padding="8,4"
                                     Command="{x:Bind ViewModel.Diagnostics.CopySelectedCommand}"
@@ -1034,55 +1065,70 @@
                         VerticalAlignment="Center"
                         Fill="{x:Bind ViewModel.StatusDotBrush, Mode=OneWay}" />
                     <TextBlock
+                        VerticalAlignment="Center"
                         FontSize="11"
                         Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                         Text="{x:Bind ViewModel.StatusText, Mode=OneWay}"
-                        TextTrimming="CharacterEllipsis" />
+                        TextTrimming="CharacterEllipsis"
+                        TextWrapping="NoWrap" />
                 </StackPanel>
 
-                <!-- Right: clickable Err/Warn badge | Host summary | Workspace | DB size -->
-                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                <!-- Right: clickable Err/Warn badge | Host summary | DB size -->
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                     <Button
                         Padding="6,2"
                         MinHeight="0"
+                        VerticalAlignment="Center"
                         Background="Transparent"
                         BorderThickness="0"
                         Click="OnStatusDiagnosticsBadgeClick"
                         ToolTipService.ToolTip="Show Diagnostics Pane">
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <StackPanel Orientation="Horizontal" Spacing="4">
-                                <FontIcon FontSize="11" Foreground="#FFE84A4A" Glyph="&#xEA39;" />
-                                <TextBlock FontSize="11" Text="{x:Bind ViewModel.Diagnostics.ErrorCount, Mode=OneWay}" />
+                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                <FontIcon
+                                    FontSize="11"
+                                    VerticalAlignment="Center"
+                                    Foreground="#FFE84A4A"
+                                    Glyph="&#xEA39;" />
+                                <TextBlock
+                                    VerticalAlignment="Center"
+                                    FontSize="11"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    Text="{x:Bind ViewModel.Diagnostics.ErrorCount, Mode=OneWay}" />
                             </StackPanel>
-                            <StackPanel Orientation="Horizontal" Spacing="4">
-                                <FontIcon FontSize="11" Foreground="#FFE09F24" Glyph="&#xE7BA;" />
-                                <TextBlock FontSize="11" Text="{x:Bind ViewModel.Diagnostics.WarningCount, Mode=OneWay}" />
+                            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                <FontIcon
+                                    FontSize="11"
+                                    VerticalAlignment="Center"
+                                    Foreground="#FFE09F24"
+                                    Glyph="&#xE7BA;" />
+                                <TextBlock
+                                    VerticalAlignment="Center"
+                                    FontSize="11"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    Text="{x:Bind ViewModel.Diagnostics.WarningCount, Mode=OneWay}" />
                             </StackPanel>
                         </StackPanel>
                     </Button>
 
-                    <Rectangle Width="1" Height="14" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                    <Rectangle Width="1" Height="14" VerticalAlignment="Center" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
 
                     <TextBlock
+                        VerticalAlignment="Center"
                         FontSize="11"
                         Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                        Text="{x:Bind ViewModel.HostSummaryText, Mode=OneWay}" />
+                        Text="{x:Bind ViewModel.HostSummaryText, Mode=OneWay}"
+                        TextWrapping="NoWrap" />
 
-                    <Rectangle Width="1" Height="14" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
-
-                    <TextBlock
-                        FontSize="11"
-                        FontFamily="Cascadia Mono, Consolas"
-                        Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                        Text="{x:Bind ViewModel.WorkspaceLabel, Mode=OneWay}" />
-
-                    <Rectangle Width="1" Height="14" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                    <Rectangle Width="1" Height="14" VerticalAlignment="Center" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
 
                     <TextBlock
+                        VerticalAlignment="Center"
                         FontSize="11"
-                        FontFamily="Cascadia Mono, Consolas"
-                        Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                        Text="{x:Bind ViewModel.DbSizeText, Mode=OneWay}" />
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Text="{x:Bind ViewModel.DbSizeText, Mode=OneWay}"
+                        TextWrapping="NoWrap"
+                        ToolTipService.ToolTip="{x:Bind ViewModel.DatabaseFilePath, Mode=OneWay}" />
                 </StackPanel>
             </Grid>
         </Border>

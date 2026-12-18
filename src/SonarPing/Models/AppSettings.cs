@@ -27,13 +27,24 @@ public sealed class AppSettings
     public bool IsStatusBarVisible { get; set; } = true;
     public double DefaultChartHeight { get; set; } = 220;
 
-    // Workspace
+    // Main window placement (DIP-like AppWindow units)
+    public int? WindowX { get; set; }
+    public int? WindowY { get; set; }
+    public int WindowWidth { get; set; } = 1280;
+    public int WindowHeight { get; set; } = 840;
+    public bool WindowMaximized { get; set; }
+
+    /// <summary>
+    /// Legacy workspace path from older builds. Ignored at runtime; kept so old
+    /// settings.json / SQLite blobs still deserialize cleanly during migration.
+    /// </summary>
     public string? ActiveWorkspacePath { get; set; }
+
     public List<HostConfig> Hosts { get; set; } = new();
 }
 
-/// <summary>Portable host-list profile saved/loaded via File -> Open / Save / Save As.</summary>
-public sealed class WorkspaceProfile
+/// <summary>Portable host-list document for File → Import / Export Hosts (JSON only).</summary>
+public sealed class HostsExportDocument
 {
     public int SchemaVersion { get; set; } = 2;
     public string SavedAtUtc { get; set; } = DateTimeOffset.UtcNow.ToString("o");

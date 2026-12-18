@@ -10,7 +10,7 @@ namespace SonarPing.Services;
 /// </summary>
 public sealed class TrayService : IDisposable
 {
-    private readonly JsonSettingsService _settings;
+    private readonly SettingsService _settings;
     private readonly NotificationService _notifications;
     private MainWindow? _window;
     private MainViewModel? _viewModel;
@@ -18,13 +18,14 @@ public sealed class TrayService : IDisposable
     private SubclassProc? _subclassProc;
     private bool _exitRequested;
     private bool _disposed;
+    private bool _isHiddenToTray;
     private DateTimeOffset? _lastAlertUtc;
 
     private const int IdOpen = 1001;
     private const int IdToggle = 1002;
     private const int IdExit = 1003;
 
-    public TrayService(JsonSettingsService settings, NotificationService notifications)
+    public TrayService(SettingsService settings, NotificationService notifications)
     {
         _settings = settings;
         _notifications = notifications;
@@ -40,6 +41,8 @@ public sealed class TrayService : IDisposable
         _viewModel = viewModel;
 
         _notifications.BalloonFallback = ShowBalloon;
+        // Outage/recovery balloons only when the window is closed/minimized to the tray.
+        _notifications.ShouldSilence = () => !_isHiddenToTray;
         window.AppWindow.Closing += OnClosing;
         window.AppWindow.Changed += OnAppWindowChanged;
 
@@ -72,6 +75,7 @@ public sealed class TrayService : IDisposable
             }
 
             _window.AppWindow.Show();
+            _isHiddenToTray = false;
             _window.Activate();
 
             var hwnd = WindowNative.GetWindowHandle(_window);
@@ -95,6 +99,7 @@ public sealed class TrayService : IDisposable
         try
         {
             _window?.AppWindow.Hide();
+            _isHiddenToTray = true;
         }
         catch (Exception ex)
         {
@@ -257,6 +262,11 @@ public sealed class TrayService : IDisposable
 
     private void OnAppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
     {
+        if (args.DidVisibilityChange && sender.IsVisible)
+        {
+            _isHiddenToTray = false;
+        }
+
         if (!args.DidPresenterChange || _exitRequested || !_settings.Current.MinimizeToTray)
         {
             return;
@@ -309,6 +319,7 @@ public sealed class TrayService : IDisposable
             _notifications.BalloonFallback = null;
         }
 
+        _notifications.ShouldSilence = null;
         DisposeTray();
     }
 

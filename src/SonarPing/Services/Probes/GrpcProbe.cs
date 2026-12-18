@@ -9,9 +9,11 @@ namespace SonarPing.Services.Probes;
 
 /// <summary>
 /// Zero-dependency HTTP/2 gRPC probe supporting:
-/// 1) Starlink Dishy default (192.168.100.1:9200, plaintext h2c, /SpaceX.API.Device.Device/Handle get_status)
-///    extracting DishGetStatusResponse pop_ping_latency_ms, pop_ping_drop_rate, and throughput.
-/// 2) Standard grpc.health.v1.Health/Check RPC for general gRPC servers.
+/// 1) Starlink Dishy (192.168.100.1:9200, plaintext h2c, get_status) — aligned with
+///    sparky8512/starlink-grpc-tools: reuse one channel, CONNECTED iff dish_get_status
+///    has no <c>outage</c> field, chart RTT from <c>pop_ping_latency_ms</c>.
+///    Status is polled on the host interval (default 5s). Bulk history is not used.
+/// 2) Standard grpc.health.v1.Health/Check for general gRPC servers.
 /// </summary>
 public sealed class GrpcProbe : IProbe
 {
@@ -19,6 +21,26 @@ public sealed class GrpcProbe : IProbe
     public const int DefaultStarlinkPort = 9200;
     public const string StarlinkMethodPath = "/SpaceX.API.Device.Device/Handle";
     public const string HealthCheckMethodPath = "/grpc.health.v1.Health/Check";
+
+    // DishOutage.Cause (SpaceX.API.Device) — same names as starlink_grpc.status_data.
+    private static readonly string[] DishOutageCauses =
+    [
+        "UNKNOWN",           // 0
+        "BOOTING",           // 1
+        "STOWED",            // 2
+        "THERMAL_SHUTDOWN",  // 3
+        "NO_SCHEDULE",       // 4 → tools rename to SEARCHING
+        "NO_SATS",           // 5
+        "OBSTRUCTED",        // 6
+        "NO_DOWNLINK",       // 7
+        "NO_PINGS",          // 8
+        "ACTUATOR_ACTIVITY", // 9
+        "CABLE_TEST",        // 10
+        "SLEEPING",          // 11
+        "CAUSE_12",          // 12 reserved/unused in some firmwares
+        "SKY_SEARCH",        // 13
+        "INHIBIT_RF"         // 14
+    ];
 
     public ProbeType Type => ProbeType.Grpc;
 
@@ -28,7 +50,8 @@ public sealed class GrpcProbe : IProbe
         var host = ProbeHelpers.ExtractHostname(
             string.IsNullOrWhiteSpace(target.Address) ? DefaultStarlinkAddress : target.Address);
         var port = target.EffectivePort > 0 ? target.EffectivePort : DefaultStarlinkPort;
-        var scheme = target.GrpcUseTls ? "https" : "http";
+        var useTls = target.GrpcUseTls == true;
+        var scheme = useTls ? "https" : "http";
 
         var methodPath = string.IsNullOrWhiteSpace(target.GrpcMethod)
             ? (isHealthCheck ? HealthCheckMethodPath : StarlinkMethodPath)
@@ -61,159 +84,227 @@ public sealed class GrpcProbe : IProbe
             : BuildStarlinkGetStatusRequest();
         var grpcFrame = FrameGrpcMessage(protobufPayload);
 
-        try
+        var ignoreTls = useTls && target.GrpcIgnoreTlsErrors == true;
+        var connectTimeout = TimeSpan.FromMilliseconds(Math.Max(250, target.TimeoutMs));
+        var clientKey = $"grpc|{scheme}|{host}|{port}|tlsIgnore={ignoreTls}";
+
+        // starlink-grpc-tools call_with_channel: on RpcError, close channel and retry once
+        // when the previous channel was a reuse.
+        for (var attempt = 0; attempt < 2; attempt++)
         {
-            using var handler = new SocketsHttpHandler
+            var reused = attempt == 0 && ProbeHttpClientCache.IsCached(clientKey);
+            try
             {
-                PooledConnectionLifetime = TimeSpan.Zero,
-                ConnectTimeout = TimeSpan.FromMilliseconds(Math.Max(250, target.TimeoutMs))
-            };
-
-            if (target.GrpcUseTls && target.GrpcIgnoreTlsErrors)
-            {
-                handler.SslOptions.RemoteCertificateValidationCallback = (_, _, _, _) => true;
+                return await SendOnceAsync(
+                        target,
+                        isHealthCheck,
+                        endpointUri,
+                        grpcFrame,
+                        ipText,
+                        port,
+                        methodPath,
+                        clientKey,
+                        connectTimeout,
+                        ignoreTls,
+                        timeoutCts.Token)
+                    .ConfigureAwait(false);
             }
-
-            using var client = new HttpClient(handler)
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
-                Timeout = TimeSpan.FromMilliseconds(Math.Max(250, target.TimeoutMs))
-            };
-
-            using var content = new ByteArrayContent(grpcFrame);
-            content.Headers.ContentType = new MediaTypeHeaderValue("application/grpc");
-
-            using var request = new HttpRequestMessage(HttpMethod.Post, endpointUri)
-            {
-                Version = HttpVersion.Version20,
-                VersionPolicy = HttpVersionPolicy.RequestVersionExact,
-                Content = content
-            };
-            request.Headers.TE.Add(new TransferCodingWithQualityHeaderValue("trailers"));
-            request.Headers.UserAgent.ParseAdd("SonarPing/2.0");
-
-            var sw = Stopwatch.StartNew();
-            using var response = await client.SendAsync(
-                request,
-                HttpCompletionOption.ResponseContentRead,
-                timeoutCts.Token).ConfigureAwait(false);
-            var responseBytes = await response.Content.ReadAsByteArrayAsync(timeoutCts.Token)
-                .ConfigureAwait(false);
-            sw.Stop();
-
-            var rpcRttMs = Math.Max(0, (long)Math.Round(sw.Elapsed.TotalMilliseconds));
-
-            if (!response.IsSuccessStatusCode)
-            {
-                return new ProbeResult
+                ProbeHttpClientCache.Evict(clientKey);
+                if (attempt == 0 && reused)
                 {
-                    TimestampUtc = DateTimeOffset.UtcNow,
-                    Success = false,
-                    ResolvedIp = ipText,
-                    StatusText = $"gRPC HTTP {(int)response.StatusCode} {response.ReasonPhrase}"
-                };
-            }
-
-            var grpcStatus = ReadGrpcStatus(response);
-            var grpcMessage = ReadHeaderOrTrailer(response, "grpc-message");
-            if (grpcStatus != 0)
-            {
-                var detail = string.IsNullOrWhiteSpace(grpcMessage)
-                    ? string.Empty
-                    : $" ({Uri.UnescapeDataString(grpcMessage)})";
-                return new ProbeResult
-                {
-                    TimestampUtc = DateTimeOffset.UtcNow,
-                    Success = false,
-                    ResolvedIp = ipText,
-                    StatusText = $"gRPC status {grpcStatus}{detail}"
-                };
-            }
-
-            var msgBytes = UnframeGrpcMessage(responseBytes);
-
-            if (isHealthCheck)
-            {
-                var servingStatus = ParseHealthServingStatus(msgBytes);
-                var ok = servingStatus == 1; // SERVING
-                return new ProbeResult
-                {
-                    TimestampUtc = DateTimeOffset.UtcNow,
-                    Success = ok,
-                    RttMs = ok ? rpcRttMs : null,
-                    ResolvedIp = ipText,
-                    StatusText = ok
-                        ? $"gRPC Health SERVING ({ipText}:{port}): time={rpcRttMs}ms"
-                        : $"gRPC Health {FormatServingStatus(servingStatus)} ({ipText}:{port})"
-                };
-            }
-
-            // Starlink Dishy get_status response
-            if (TryParseStarlinkDishStatus(msgBytes, out var dish))
-            {
-                var dropPct = dish.HasDropRate ? Math.Clamp(dish.PopPingDropRate * 100f, 0f, 100f) : 0f;
-                var downMbps = dish.DownlinkBps / 1_000_000f;
-                var upMbps = dish.UplinkBps / 1_000_000f;
-
-                if (dish.HasDropRate && dish.PopPingDropRate >= 0.999f)
-                {
-                    return new ProbeResult
-                    {
-                        TimestampUtc = DateTimeOffset.UtcNow,
-                        Success = false,
-                        ResolvedIp = ipText,
-                        StatusText = $"Starlink Dishy PoP 100% packet drop (state={FormatDishState(dish.State)}, RPC {rpcRttMs}ms)"
-                    };
+                    continue;
                 }
 
-                var measuredMs = dish.HasLatency && dish.PopPingLatencyMs > 0f
-                    ? (long)Math.Round(dish.PopPingLatencyMs)
-                    : rpcRttMs;
+                return new ProbeResult
+                {
+                    TimestampUtc = DateTimeOffset.UtcNow,
+                    Success = false,
+                    ResolvedIp = ipText,
+                    StatusText = $"gRPC {ipText}:{port} timed out."
+                };
+            }
+            catch (HttpRequestException) when (attempt == 0 && reused)
+            {
+                ProbeHttpClientCache.Evict(clientKey);
+            }
+            catch (IOException) when (attempt == 0 && reused)
+            {
+                ProbeHttpClientCache.Evict(clientKey);
+            }
+            catch (Exception ex) when (attempt == 0 && reused && IsTransientChannelError(ex))
+            {
+                ProbeHttpClientCache.Evict(clientKey);
+            }
+            catch (Exception ex)
+            {
+                ProbeHttpClientCache.Evict(clientKey);
+                return new ProbeResult
+                {
+                    TimestampUtc = DateTimeOffset.UtcNow,
+                    Success = false,
+                    ResolvedIp = ipText,
+                    StatusText = $"gRPC error: {ex.GetBaseException().Message}"
+                };
+            }
+        }
 
-                var throughputPart = (dish.DownlinkBps > 0f || dish.UplinkBps > 0f)
-                    ? $" · ↓{downMbps:0.0} / ↑{upMbps:0.0} Mbps"
-                    : string.Empty;
-                var dropPart = dish.HasDropRate ? $" · {dropPct:0.#}% drop" : string.Empty;
+        return new ProbeResult
+        {
+            TimestampUtc = DateTimeOffset.UtcNow,
+            Success = false,
+            ResolvedIp = ipText,
+            StatusText = $"gRPC {ipText}:{port} failed after channel retry."
+        };
+    }
 
+    private static async Task<ProbeResult> SendOnceAsync(
+        HostConfig target,
+        bool isHealthCheck,
+        Uri endpointUri,
+        byte[] grpcFrame,
+        string ipText,
+        int port,
+        string methodPath,
+        string clientKey,
+        TimeSpan connectTimeout,
+        bool ignoreTls,
+        CancellationToken ct)
+    {
+        var client = ProbeHttpClientCache.GetOrCreate(
+            clientKey,
+            () => ProbeHttpClientCache.CreateHandler(connectTimeout, ignoreTls, http2Only: true));
+
+        using var content = new ByteArrayContent(grpcFrame);
+        content.Headers.ContentType = new MediaTypeHeaderValue("application/grpc");
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, endpointUri)
+        {
+            Version = HttpVersion.Version20,
+            VersionPolicy = HttpVersionPolicy.RequestVersionExact,
+            Content = content
+        };
+        request.Headers.TryAddWithoutValidation("TE", "trailers");
+        request.Headers.UserAgent.ParseAdd("SonarPing/2.0");
+
+        var sw = Stopwatch.StartNew();
+        using var response = await client.SendAsync(
+            request,
+            HttpCompletionOption.ResponseContentRead,
+            ct).ConfigureAwait(false);
+        // Fully drain the body so the HTTP/2 stream is released back to the shared session.
+        var responseBytes = await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
+        sw.Stop();
+
+        var rpcRttMs = Math.Max(0, (long)Math.Round(sw.Elapsed.TotalMilliseconds));
+
+        if (!response.IsSuccessStatusCode)
+        {
+            return new ProbeResult
+            {
+                TimestampUtc = DateTimeOffset.UtcNow,
+                Success = false,
+                ResolvedIp = ipText,
+                StatusText = $"gRPC HTTP {(int)response.StatusCode} {response.ReasonPhrase}"
+            };
+        }
+
+        var grpcStatus = ReadGrpcStatus(response);
+        var grpcMessage = ReadHeaderOrTrailer(response, "grpc-message");
+        if (grpcStatus != 0)
+        {
+            var detail = string.IsNullOrWhiteSpace(grpcMessage)
+                ? string.Empty
+                : $" ({Uri.UnescapeDataString(grpcMessage)})";
+            return new ProbeResult
+            {
+                TimestampUtc = DateTimeOffset.UtcNow,
+                Success = false,
+                ResolvedIp = ipText,
+                StatusText = $"gRPC status {grpcStatus}{detail}"
+            };
+        }
+
+        var msgBytes = UnframeGrpcMessage(responseBytes);
+
+        if (isHealthCheck)
+        {
+            var servingStatus = ParseHealthServingStatus(msgBytes);
+            var ok = servingStatus == 1; // SERVING
+            return new ProbeResult
+            {
+                TimestampUtc = DateTimeOffset.UtcNow,
+                Success = ok,
+                RttMs = ok ? rpcRttMs : null,
+                ResolvedIp = ipText,
+                StatusText = ok
+                    ? $"gRPC Health SERVING ({ipText}:{port}): time={rpcRttMs}ms"
+                    : $"gRPC Health {FormatServingStatus(servingStatus)} ({ipText}:{port})"
+            };
+        }
+
+        // Starlink Dishy get_status — connectivity matches starlink_grpc.status_data:
+        // CONNECTED when dish_get_status has no outage field; otherwise state = outage cause
+        // (NO_SCHEDULE → SEARCHING). PoP drop rate is telemetry only, never Success.
+        if (TryParseStarlinkDishStatus(msgBytes, out var dish))
+        {
+            var state = FormatStarlinkState(dish);
+            var connected = !dish.HasOutage;
+
+            var dropPct = dish.HasDropRate ? Math.Clamp(dish.PopPingDropRate * 100f, 0f, 100f) : 0f;
+            var downMbps = dish.DownlinkBps / 1_000_000f;
+            var upMbps = dish.UplinkBps / 1_000_000f;
+
+            var measuredMs = dish.HasLatency && dish.PopPingLatencyMs > 0f
+                ? (long)Math.Round(dish.PopPingLatencyMs)
+                : rpcRttMs;
+
+            var throughputPart = (dish.DownlinkBps > 0f || dish.UplinkBps > 0f)
+                ? $" · ↓{downMbps:0.0} / ↑{upMbps:0.0} Mbps"
+                : string.Empty;
+            var dropPart = dish.HasDropRate ? $" · {dropPct:0.#}% drop" : string.Empty;
+
+            if (connected)
+            {
                 return new ProbeResult
                 {
                     TimestampUtc = DateTimeOffset.UtcNow,
                     Success = true,
                     RttMs = measuredMs,
                     ResolvedIp = ipText,
-                    StatusText = $"Starlink PoP {measuredMs}ms (RPC {rpcRttMs}ms){throughputPart}{dropPart}"
+                    StatusText = $"Starlink {state} PoP {measuredMs}ms (RPC {rpcRttMs}ms){throughputPart}{dropPart}"
                 };
             }
 
-            // Fallback: valid gRPC OK reply from a non-Starlink endpoint
-            return new ProbeResult
-            {
-                TimestampUtc = DateTimeOffset.UtcNow,
-                Success = true,
-                RttMs = rpcRttMs,
-                ResolvedIp = ipText,
-                StatusText = $"gRPC OK {ipText}:{port}{methodPath}: time={rpcRttMs}ms"
-            };
-        }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-        {
             return new ProbeResult
             {
                 TimestampUtc = DateTimeOffset.UtcNow,
                 Success = false,
+                RttMs = null,
                 ResolvedIp = ipText,
-                StatusText = $"gRPC {ipText}:{port} timed out."
+                StatusText = $"Starlink {state} (RPC {rpcRttMs}ms){throughputPart}{dropPart}"
             };
         }
-        catch (Exception ex)
+
+        // Fallback: valid gRPC OK reply from a non-Starlink endpoint
+        return new ProbeResult
         {
-            return new ProbeResult
-            {
-                TimestampUtc = DateTimeOffset.UtcNow,
-                Success = false,
-                ResolvedIp = ipText,
-                StatusText = $"gRPC error: {ex.GetBaseException().Message}"
-            };
-        }
+            TimestampUtc = DateTimeOffset.UtcNow,
+            Success = true,
+            RttMs = rpcRttMs,
+            ResolvedIp = ipText,
+            StatusText = $"gRPC OK {ipText}:{port}{methodPath}: time={rpcRttMs}ms"
+        };
+    }
+
+    private static bool IsTransientChannelError(Exception ex)
+    {
+        var msg = ex.GetBaseException().Message;
+        return msg.Contains("forcibly closed", StringComparison.OrdinalIgnoreCase)
+               || msg.Contains("connection was aborted", StringComparison.OrdinalIgnoreCase)
+               || msg.Contains("HTTP/2", StringComparison.OrdinalIgnoreCase)
+               || msg.Contains("transport", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>
@@ -363,15 +454,64 @@ public sealed class GrpcProbe : IProbe
                         break;
                 }
             }
-            else if (fieldNumber == 1006 && wireType == 0 && TryReadVarint(inner, ref offset, out var stateVal))
+            else if (fieldNumber == 1014 && wireType == 2) // DishOutage outage
             {
-                status.State = (int)stateVal;
+                if (!TryReadVarint(inner, ref offset, out var lenU) || offset + (int)lenU > inner.Length)
+                {
+                    break;
+                }
+
+                var outageBytes = inner.Slice(offset, (int)lenU);
+                offset += (int)lenU;
+                status.HasOutage = true;
+                status.OutageCause = ParseOutageCause(outageBytes);
             }
             else if (!SkipWireField(inner, ref offset, wireType))
             {
                 break;
             }
         }
+    }
+
+    private static int ParseOutageCause(ReadOnlySpan<byte> outage)
+    {
+        var offset = 0;
+        while (offset < outage.Length)
+        {
+            if (!TryReadVarint(outage, ref offset, out var tag)) break;
+            var fieldNumber = (int)(tag >> 3);
+            var wireType = (int)(tag & 0x07);
+            // DishOutage.cause = field 1, varint enum
+            if (fieldNumber == 1 && wireType == 0 && TryReadVarint(outage, ref offset, out var cause))
+            {
+                return (int)cause;
+            }
+
+            if (!SkipWireField(outage, ref offset, wireType)) break;
+        }
+
+        return 0;
+    }
+
+    private static string FormatStarlinkState(in StarlinkDishStatus dish)
+    {
+        if (!dish.HasOutage)
+        {
+            return "CONNECTED";
+        }
+
+        // starlink_grpc.status_data: NO_SCHEDULE → SEARCHING
+        if (dish.OutageCause == 4)
+        {
+            return "SEARCHING";
+        }
+
+        if (dish.OutageCause >= 0 && dish.OutageCause < DishOutageCauses.Length)
+        {
+            return DishOutageCauses[dish.OutageCause];
+        }
+
+        return $"CAUSE_{dish.OutageCause}";
     }
 
     private static void WriteVarint(MemoryStream ms, ulong value)
@@ -436,18 +576,6 @@ public sealed class GrpcProbe : IProbe
         _ => "UNKNOWN"
     };
 
-    private static string FormatDishState(int state) => state switch
-    {
-        1 => "CONNECTED",
-        2 => "BOOTING",
-        3 => "SEARCHING",
-        4 => "STOWED",
-        5 => "THERMAL_SHUTDOWN",
-        6 => "SLEEPING",
-        7 => "MOVING",
-        _ => $"STATE_{state}"
-    };
-
     private struct StarlinkDishStatus
     {
         public float PopPingLatencyMs;
@@ -456,6 +584,7 @@ public sealed class GrpcProbe : IProbe
         public bool HasDropRate;
         public float DownlinkBps;
         public float UplinkBps;
-        public int State;
+        public bool HasOutage;
+        public int OutageCause;
     }
 }

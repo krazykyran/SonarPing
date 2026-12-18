@@ -5,11 +5,15 @@ using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using SkiaSharp;
 using SonarPing.Data;
 using SonarPing.Models;
 using SonarPing.Services;
+using Windows.ApplicationModel.DataTransfer;
 using Windows.Storage.Pickers;
+using Windows.Storage.Streams;
 using Windows.UI;
+using WinAppPickers = Microsoft.Windows.Storage.Pickers;
 using WinRT.Interop;
 
 namespace SonarPing.ViewModels;
@@ -21,7 +25,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     private static readonly SolidColorBrush StoppedBrush = new(Color.FromArgb(255, 138, 138, 138));
 
     private readonly SqliteDb _db;
-    private readonly JsonSettingsService _settingsService;
+    private readonly SettingsService _settingsService;
     private readonly SampleRepository _samples;
     private readonly DiagnosticsRepository _diagnosticsRepo;
     private readonly MonitorCoordinator _coordinator;
@@ -46,7 +50,6 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     public IDiagnosticsSink DiagnosticsSink => Diagnostics;
 
     public string DataFolderPath => _db.DataFolder;
-    public string SettingsFilePath => _settingsService.SettingsFilePath;
     public string DatabaseFilePath => _db.DatabaseFilePath;
     public AppSettings CurrentSettings => _settingsService.Current;
 
@@ -90,13 +93,6 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     [ObservableProperty]
     public partial string AppTheme { get; set; }
 
-    // Workspace state
-    [ObservableProperty]
-    public partial string? ActiveWorkspacePath { get; set; }
-
-    [ObservableProperty]
-    public partial bool IsWorkspaceDirty { get; set; }
-
     // Status bar metrics
     [ObservableProperty]
     public partial string HostSummaryText { get; set; }
@@ -113,23 +109,16 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     public bool HasNoChartCards => ChartCards.Count == 0;
     public int HostCount => Hosts.Count;
 
-    public string WorkspaceLabel
-    {
-        get
-        {
-            var name = string.IsNullOrWhiteSpace(ActiveWorkspacePath)
-                ? "default"
-                : Path.GetFileName(ActiveWorkspacePath);
-            return IsWorkspaceDirty ? $"{name} *" : name;
-        }
-    }
+    public bool CanExport => CanExportSelectedCharts();
+
+    public bool CanReorderHosts => string.IsNullOrWhiteSpace(HostSearchText);
 
     public string ExportButtonLabel
     {
         get
         {
             var selected = ChartCards.Count(c => c.Host.IsSelectedForExport);
-            return selected > 0 ? $"Export ({selected})…" : "Export…";
+            return selected > 0 ? $"Export ({selected})" : "Export";
         }
     }
 
@@ -137,7 +126,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     public MainViewModel(
         SqliteDb db,
-        JsonSettingsService settingsService,
+        SettingsService settingsService,
         SampleRepository samples,
         DiagnosticsRepository diagnosticsRepo,
         MonitorCoordinator coordinator,
@@ -159,7 +148,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         _dispatcher = dispatcher;
 
         // Suppress settings persistence while initializing observable property defaults
-        // before LoadSettingsIntoViewModel populates Hosts and layout from settings.json.
+        // before LoadSettingsIntoViewModel populates Hosts and layout from SQLite.
         _suppressPersistence = true;
         StatusText = "Stopped";
         HostSearchText = string.Empty;
@@ -202,7 +191,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         }
 
         ThemeRequested?.Invoke(this, AppTheme);
-        ExportSelectedChartsCommand.NotifyCanExecuteChanged();
+        NotifyExportCommandsChanged();
     }
 
     private void LoadSettingsIntoViewModel(AppSettings settings)
@@ -218,7 +207,6 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             IsToolbarVisible = settings.IsToolbarVisible;
             IsStatusBarVisible = settings.IsStatusBarVisible;
             DefaultChartHeight = settings.DefaultChartHeight;
-            ActiveWorkspacePath = settings.ActiveWorkspacePath;
 
             RebuildHosts(settings.Hosts);
         }
@@ -261,7 +249,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     private HostViewModel AddHostInternal(HostConfig config, bool seedFromDb, DateTimeOffset? sinceUtc = null)
     {
-        JsonSettingsService.NormalizeHost(config, _settingsService.Current);
+        SettingsService.NormalizeHost(config, _settingsService.Current);
         var vm = new HostViewModel(config);
         vm.ChartToggled += OnHostChartToggled;
         vm.PropertyChanged += OnHostPropertyChanged;
@@ -341,8 +329,38 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         OnPropertyChanged(nameof(HasChartCards));
         OnPropertyChanged(nameof(HasNoChartCards));
         OnPropertyChanged(nameof(ExportButtonLabel));
-        ExportSelectedChartsCommand.NotifyCanExecuteChanged();
+        NotifyExportCommandsChanged();
         RefreshStatusMetrics();
+    }
+
+    public void ApplyHostOrder(IReadOnlyList<HostViewModel> ordered)
+    {
+        if (!CanReorderHosts || ordered.Count != Hosts.Count)
+        {
+            return;
+        }
+
+        var changed = false;
+        for (var targetIndex = 0; targetIndex < ordered.Count; targetIndex++)
+        {
+            var currentIndex = Hosts.IndexOf(ordered[targetIndex]);
+            if (currentIndex < 0)
+            {
+                return;
+            }
+
+            if (currentIndex != targetIndex)
+            {
+                Hosts.Move(currentIndex, targetIndex);
+                changed = true;
+            }
+        }
+
+        if (changed)
+        {
+            SyncChartCards();
+            MarkDirtyAndSaveSettings();
+        }
     }
 
     private void RefreshFilteredHosts()
@@ -462,7 +480,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     public async Task UpdateHostAsync(HostViewModel hostVm, HostConfig updated)
     {
         updated.Id = hostVm.Id;
-        JsonSettingsService.NormalizeHost(updated, _settingsService.Current);
+        SettingsService.NormalizeHost(updated, _settingsService.Current);
         hostVm.UpdateConfig(updated);
         RefreshFilteredHosts();
         SyncChartCards();
@@ -571,6 +589,9 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     public void RequestExit() => _tray.RequestExit();
 
+    /// <summary>Used by single-instance activation when a second launch is attempted.</summary>
+    public void BringToForeground() => _tray.ShowWindow();
+
     [RelayCommand]
     private async Task ToggleMonitoringAsync()
     {
@@ -656,25 +677,15 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     }
 
     [RelayCommand]
-    private async Task NewWorkspaceAsync()
+    private void TestTrayNotification()
     {
-        var wasRunning = IsRunning;
-        if (wasRunning)
-        {
-            await _coordinator.StopAllAsync();
-            IsRunning = false;
-        }
-
-        ActiveWorkspacePath = null;
-        IsWorkspaceDirty = false;
-        RebuildHosts(Array.Empty<HostConfig>());
-        PersistSettings();
-        StatusText = "Created empty workspace";
-        DiagnosticsSink.Add(DiagnosticSeverity.Info, "App", "New workspace created");
+        _notifications.ShowTest();
+        StatusText = "Sent test tray notification";
+        DiagnosticsSink.Add(DiagnosticSeverity.Info, "App", "Test tray notification sent");
     }
 
     [RelayCommand]
-    private async Task OpenWorkspaceAsync()
+    private async Task ImportHostsAsync()
     {
         if (_window is null)
         {
@@ -685,6 +696,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         {
             var picker = new FileOpenPicker();
             InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(_window));
+            picker.SettingsIdentifier = "SonarPing.HostsImport";
             picker.SuggestedStartLocation = PickerLocationId.DocumentsLibrary;
             picker.FileTypeFilter.Add(".json");
 
@@ -694,7 +706,28 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
                 return;
             }
 
-            var profile = await _settingsService.LoadWorkspaceAsync(file.Path);
+            var xamlRoot = (_window.Content as FrameworkElement)?.XamlRoot;
+            if (xamlRoot is not null)
+            {
+                var confirm = new ContentDialog
+                {
+                    Title = "Import hosts",
+                    Content =
+                        "Replace the current host list with the hosts from this JSON file?\n\n" +
+                        "Probe history in the local database is kept (matched by host id). App settings and layout are unchanged.",
+                    PrimaryButtonText = "Replace Hosts",
+                    CloseButtonText = "Cancel",
+                    DefaultButton = ContentDialogButton.Close,
+                    XamlRoot = xamlRoot
+                };
+
+                if (await confirm.ShowAsync() != ContentDialogResult.Primary)
+                {
+                    return;
+                }
+            }
+
+            var document = await _settingsService.ImportHostsAsync(file.Path);
             var wasRunning = IsRunning;
             if (wasRunning)
             {
@@ -702,13 +735,11 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
                 IsRunning = false;
             }
 
-            ActiveWorkspacePath = file.Path;
-            IsWorkspaceDirty = false;
-            RebuildHosts(profile.Hosts);
+            RebuildHosts(document.Hosts);
             PersistSettings();
 
-            DiagnosticsSink.Add(DiagnosticSeverity.Info, "App", $"Opened workspace {file.Name} ({Hosts.Count} hosts)");
-            StatusText = $"Opened {file.Name}";
+            DiagnosticsSink.Add(DiagnosticSeverity.Info, "App", $"Imported hosts from {file.Name} ({Hosts.Count} hosts)");
+            StatusText = $"Imported {Hosts.Count} host{(Hosts.Count == 1 ? string.Empty : "s")} from {file.Name}";
 
             if (wasRunning && Hosts.Any(h => h.IsEnabled))
             {
@@ -717,36 +748,13 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         }
         catch (Exception ex)
         {
-            StatusText = $"Open failed: {ex.Message}";
-            DiagnosticsSink.Add(DiagnosticSeverity.Error, "App", $"Failed to open workspace: {ex.Message}");
+            StatusText = $"Import failed: {ex.Message}";
+            DiagnosticsSink.Add(DiagnosticSeverity.Error, "App", $"Failed to import hosts: {ex.Message}");
         }
     }
 
     [RelayCommand]
-    private async Task SaveWorkspaceAsync()
-    {
-        if (string.IsNullOrWhiteSpace(ActiveWorkspacePath))
-        {
-            await SaveWorkspaceAsAsync();
-            return;
-        }
-
-        try
-        {
-            await _settingsService.SaveWorkspaceAsync(ActiveWorkspacePath, Hosts.Select(h => h.Config));
-            IsWorkspaceDirty = false;
-            PersistSettings();
-            StatusText = $"Saved {Path.GetFileName(ActiveWorkspacePath)}";
-        }
-        catch (Exception ex)
-        {
-            StatusText = $"Save failed: {ex.Message}";
-            DiagnosticsSink.Add(DiagnosticSeverity.Error, "App", $"Failed to save workspace: {ex.Message}");
-        }
-    }
-
-    [RelayCommand]
-    private async Task SaveWorkspaceAsAsync()
+    private async Task ExportHostsAsync()
     {
         if (_window is null)
         {
@@ -755,13 +763,20 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
         try
         {
-            var picker = new FileSavePicker();
-            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(_window));
-            picker.SuggestedStartLocation = PickerLocationId.DocumentsLibrary;
-            picker.SuggestedFileName = string.IsNullOrWhiteSpace(ActiveWorkspacePath)
-                ? "sonarping-hosts"
-                : Path.GetFileNameWithoutExtension(ActiveWorkspacePath);
-            picker.FileTypeChoices.Add("SonarPing Workspace (JSON)", [".json"]);
+            var documentsFolder = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+            var picker = new WinAppPickers.FileSavePicker(_window.AppWindow.Id)
+            {
+                SettingsIdentifier = "SonarPing.HostsExport",
+                SuggestedStartLocation = WinAppPickers.PickerLocationId.DocumentsLibrary,
+                DefaultFileExtension = ".json",
+                SuggestedFileName = $"sonarping-hosts-{DateTime.Now:yyyyMMdd}"
+            };
+            if (!string.IsNullOrWhiteSpace(documentsFolder) && Directory.Exists(documentsFolder))
+            {
+                picker.SuggestedStartFolder = documentsFolder;
+            }
+
+            picker.FileTypeChoices.Add("SonarPing Hosts (JSON)", [".json"]);
 
             var file = await picker.PickSaveFileAsync();
             if (file is null)
@@ -769,21 +784,34 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
                 return;
             }
 
-            await _settingsService.SaveWorkspaceAsync(file.Path, Hosts.Select(h => h.Config));
-            ActiveWorkspacePath = file.Path;
-            IsWorkspaceDirty = false;
-            PersistSettings();
-            StatusText = $"Saved {file.Name}";
-            DiagnosticsSink.Add(DiagnosticSeverity.Info, "App", $"Saved workspace {file.Name}");
+            await _settingsService.ExportHostsAsync(file.Path, Hosts.Select(h => h.Config));
+            var fileName = Path.GetFileName(file.Path);
+            StatusText = $"Exported {Hosts.Count} host{(Hosts.Count == 1 ? string.Empty : "s")} to {fileName}";
+            DiagnosticsSink.Add(DiagnosticSeverity.Info, "App", $"Exported hosts to {fileName}");
         }
         catch (Exception ex)
         {
-            StatusText = $"Save As failed: {ex.Message}";
-            DiagnosticsSink.Add(DiagnosticSeverity.Error, "App", $"Failed to save workspace: {ex.Message}");
+            StatusText = $"Export hosts failed: {ex.Message}";
+            DiagnosticsSink.Add(DiagnosticSeverity.Error, "App", $"Failed to export hosts: {ex.Message}");
         }
     }
 
     private bool CanExportSelectedCharts() => !IsExporting && _window is not null && ChartCards.Count > 0;
+
+    private void NotifyExportCommandsChanged()
+    {
+        OnPropertyChanged(nameof(CanExport));
+        ExportSelectedChartsCommand.NotifyCanExecuteChanged();
+        ExportChartImageCommand.NotifyCanExecuteChanged();
+        CopyChartImageCommand.NotifyCanExecuteChanged();
+    }
+
+    private List<HostChartViewModel> GetExportTargetCharts()
+    {
+        // Export explicitly checked charts; if none checked, default to all currently charted hosts.
+        var selected = ChartCards.Where(c => c.Host.IsSelectedForExport).ToList();
+        return selected.Count > 0 ? selected : ChartCards.ToList();
+    }
 
     [RelayCommand(CanExecute = nameof(CanExportSelectedCharts))]
     private async Task ExportSelectedChartsAsync()
@@ -796,17 +824,9 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         try
         {
             IsExporting = true;
-            ExportSelectedChartsCommand.NotifyCanExecuteChanged();
+            NotifyExportCommandsChanged();
 
-            // Export explicitly checked charts; if none checked, default to all currently charted hosts.
-            var targetHosts = ChartCards
-                .Where(c => c.Host.IsSelectedForExport)
-                .Select(c => c.Host.Config)
-                .ToList();
-            if (targetHosts.Count == 0)
-            {
-                targetHosts = ChartCards.Select(c => c.Host.Config).ToList();
-            }
+            var targetHosts = GetExportTargetCharts().Select(c => c.Host.Config).ToList();
 
             var useLocalTime = false;
             if (_window.Content?.XamlRoot is { } xamlRoot)
@@ -833,6 +853,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
             var picker = new FileSavePicker();
             InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(_window));
+            picker.SettingsIdentifier = "SonarPing.ExportData";
             picker.SuggestedStartLocation = PickerLocationId.DocumentsLibrary;
             picker.SuggestedFileName = $"sonarping-{DateTime.Now:yyyyMMdd-HHmmss}";
             picker.FileTypeChoices.Add("CSV", [".csv"]);
@@ -866,8 +887,206 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         finally
         {
             IsExporting = false;
-            ExportSelectedChartsCommand.NotifyCanExecuteChanged();
+            NotifyExportCommandsChanged();
         }
+    }
+
+    [RelayCommand(CanExecute = nameof(CanExportSelectedCharts))]
+    private async Task ExportChartImageAsync()
+    {
+        if (_window is null || IsExporting || ChartCards.Count == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            IsExporting = true;
+            NotifyExportCommandsChanged();
+
+            // Capture before opening the picker so live charts don't drift while browsing folders.
+            var capture = CaptureTargetChartSlices();
+            if (capture.Slices.Count == 0)
+            {
+                StatusText = "No chart visuals available to export.";
+                return;
+            }
+
+            var picker = new FileSavePicker();
+            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(_window));
+            picker.SettingsIdentifier = "SonarPing.ExportImage";
+            picker.SuggestedStartLocation = PickerLocationId.PicturesLibrary;
+            var namePart = capture.Slices.Count == 1
+                ? SanitizeFileNamePart(capture.Slices[0].DisplayName)
+                : "charts";
+            picker.SuggestedFileName = $"sonarping-{namePart}-{DateTime.Now:yyyyMMdd-HHmmss}";
+            picker.FileTypeChoices.Add("PNG image", [".png"]);
+            picker.FileTypeChoices.Add("JPEG image", [".jpg", ".jpeg"]);
+
+            var file = await picker.PickSaveFileAsync();
+            if (file is null)
+            {
+                return;
+            }
+
+            var ext = Path.GetExtension(file.Path).ToLowerInvariant();
+            var format = ext is ".jpg" or ".jpeg" ? SKEncodedImageFormat.Jpeg : SKEncodedImageFormat.Png;
+            var imageBytes = await Task.Run(() =>
+                ChartImageComposer.Compose(capture.Slices, capture.FromUtc, capture.ToUtc, capture.IsDarkTheme, format));
+
+            await File.WriteAllBytesAsync(file.Path, imageBytes);
+
+            var count = capture.Slices.Count;
+            StatusText = $"Saved {file.Name} ({count} chart{(count == 1 ? string.Empty : "s")})";
+            DiagnosticsSink.Add(
+                DiagnosticSeverity.Info,
+                "App",
+                $"Saved chart image {file.Name} ({count} host{(count == 1 ? string.Empty : "s")})");
+        }
+        catch (Exception ex)
+        {
+            StatusText = $"Image export failed: {ex.Message}";
+            DiagnosticsSink.Add(DiagnosticSeverity.Error, "App", $"Image export failed: {ex.Message}");
+        }
+        finally
+        {
+            IsExporting = false;
+            NotifyExportCommandsChanged();
+        }
+    }
+
+    [RelayCommand(CanExecute = nameof(CanExportSelectedCharts))]
+    private async Task CopyChartImageAsync()
+    {
+        if (_window is null || IsExporting || ChartCards.Count == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            IsExporting = true;
+            NotifyExportCommandsChanged();
+
+            var capture = CaptureTargetChartSlices();
+            if (capture.Slices.Count == 0)
+            {
+                StatusText = "No chart visuals available to copy.";
+                return;
+            }
+
+            var pngBytes = await Task.Run(() =>
+                ChartImageComposer.Compose(capture.Slices, capture.FromUtc, capture.ToUtc, capture.IsDarkTheme, SKEncodedImageFormat.Png));
+
+            var stream = new InMemoryRandomAccessStream();
+            using (var writer = new DataWriter(stream.GetOutputStreamAt(0)))
+            {
+                writer.WriteBytes(pngBytes);
+                await writer.StoreAsync();
+                writer.DetachStream();
+            }
+
+            stream.Seek(0);
+            var package = new DataPackage();
+            package.SetBitmap(RandomAccessStreamReference.CreateFromStream(stream));
+            Clipboard.SetContent(package);
+            try
+            {
+                Clipboard.Flush();
+            }
+            catch
+            {
+                // Keep live clipboard data if another process temporarily holds the clipboard.
+            }
+
+            var count = capture.Slices.Count;
+            StatusText = $"Copied chart image to clipboard ({count} chart{(count == 1 ? string.Empty : "s")})";
+            DiagnosticsSink.Add(
+                DiagnosticSeverity.Info,
+                "App",
+                $"Copied chart image to clipboard ({count} host{(count == 1 ? string.Empty : "s")})");
+        }
+        catch (Exception ex)
+        {
+            StatusText = $"Copy image failed: {ex.Message}";
+            DiagnosticsSink.Add(DiagnosticSeverity.Error, "App", $"Copy image failed: {ex.Message}");
+        }
+        finally
+        {
+            IsExporting = false;
+            NotifyExportCommandsChanged();
+        }
+    }
+
+    private (List<ChartImageSlice> Slices, DateTimeOffset FromUtc, DateTimeOffset ToUtc, bool IsDarkTheme) CaptureTargetChartSlices()
+    {
+        var targets = GetExportTargetCharts();
+        var fromUtc = Timeline.ViewportStart;
+        var toUtc = Timeline.ViewportEnd;
+        var isDark = targets.Count > 0 && targets[0].IsDarkTheme;
+        var width = targets.Count > 0 ? targets.Max(c => c.PreferredExportWidth) : 1200;
+
+        var slices = new List<ChartImageSlice>(targets.Count);
+        foreach (var card in targets)
+        {
+            var height = card.PreferredExportHeight;
+            var png = card.CapturePlotPng(width, height);
+            if (png is null)
+            {
+                continue;
+            }
+
+            var c = card.Host.StatusBrush.Color;
+            var argb = ((uint)c.A << 24) | ((uint)c.R << 16) | ((uint)c.G << 8) | c.B;
+            var endpoint = string.IsNullOrWhiteSpace(card.Host.ResolvedIp)
+                ? card.Host.Address
+                : card.Host.ResolvedIp;
+
+            slices.Add(new ChartImageSlice(
+                card.Host.DisplayName,
+                card.Host.ProbeTag,
+                endpoint,
+                card.ViewportStatsText,
+                argb,
+                png,
+                width,
+                height));
+        }
+
+        return (slices, fromUtc, toUtc, isDark);
+    }
+
+    private static string SanitizeFileNamePart(string value)
+    {
+        var invalid = Path.GetInvalidFileNameChars();
+        var chars = new char[value.Length];
+        var len = 0;
+        var prevDash = false;
+        foreach (var ch in value.Trim())
+        {
+            var isBad = char.IsWhiteSpace(ch) || Array.IndexOf(invalid, ch) >= 0;
+            if (isBad)
+            {
+                if (!prevDash && len > 0)
+                {
+                    chars[len++] = '-';
+                    prevDash = true;
+                }
+            }
+            else
+            {
+                chars[len++] = ch;
+                prevDash = false;
+            }
+
+            if (len >= 40)
+            {
+                break;
+            }
+        }
+
+        var result = new string(chars, 0, len).Trim('-');
+        return string.IsNullOrEmpty(result) ? "chart" : result;
     }
 
     private void RefreshStatusMetrics()
@@ -890,15 +1109,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             : $"DB: {Math.Max(1, bytes / 1024)} KB";
     }
 
-    private void MarkDirtyAndSaveSettings()
-    {
-        if (!string.IsNullOrWhiteSpace(ActiveWorkspacePath))
-        {
-            IsWorkspaceDirty = true;
-        }
-
-        PersistSettings();
-    }
+    private void MarkDirtyAndSaveSettings() => PersistSettings();
 
     public void PersistSettings()
     {
@@ -916,7 +1127,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         s.IsToolbarVisible = IsToolbarVisible;
         s.IsStatusBarVisible = IsStatusBarVisible;
         s.DefaultChartHeight = DefaultChartHeight;
-        s.ActiveWorkspacePath = ActiveWorkspacePath;
+        s.ActiveWorkspacePath = null;
         s.Hosts = Hosts.Select(h => h.Config.Clone()).ToList();
         _settingsService.Save(s);
     }
@@ -927,14 +1138,15 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         OnPropertyChanged(nameof(StartStopGlyph));
     }
 
-    partial void OnHostSearchTextChanged(string value) => RefreshFilteredHosts();
+    partial void OnHostSearchTextChanged(string value)
+    {
+        OnPropertyChanged(nameof(CanReorderHosts));
+        RefreshFilteredHosts();
+    }
     partial void OnIsLeftPaneVisibleChanged(bool value) => PersistSettings();
     partial void OnIsDiagnosticsPaneVisibleChanged(bool value) => PersistSettings();
     partial void OnIsToolbarVisibleChanged(bool value) => PersistSettings();
     partial void OnIsStatusBarVisibleChanged(bool value) => PersistSettings();
-    partial void OnActiveWorkspacePathChanged(string? value) => OnPropertyChanged(nameof(WorkspaceLabel));
-    partial void OnIsWorkspaceDirtyChanged(bool value) => OnPropertyChanged(nameof(WorkspaceLabel));
-
     public async ValueTask DisposeAsync()
     {
         if (_disposed)

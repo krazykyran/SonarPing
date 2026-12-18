@@ -17,7 +17,7 @@ public sealed class DnsProbe : IProbe
     public async Task<ProbeResult> ExecuteAsync(HostConfig target, CancellationToken cancellationToken)
     {
         var port = target.EffectivePort > 0 ? target.EffectivePort : 53;
-        var queryName = string.IsNullOrWhiteSpace(target.QueryName) ? "example.com" : target.QueryName.Trim();
+        var queryName = string.IsNullOrWhiteSpace(target.QueryName) ? "google.com" : target.QueryName.Trim();
         var recordType = string.Equals(target.DnsRecordType, "AAAA", StringComparison.OrdinalIgnoreCase)
             ? (ushort)28
             : (ushort)1;

@@ -8,12 +8,17 @@ namespace SonarPing.Services;
 /// </summary>
 public sealed class NotificationService : IDisposable
 {
-    private readonly JsonSettingsService _settings;
+    private readonly SettingsService _settings;
     private bool _disposed;
 
     public Action<string, string>? BalloonFallback { get; set; }
 
-    public NotificationService(JsonSettingsService settings)
+    /// <summary>
+    /// When true, outage/recovery balloons are suppressed (e.g. main window is visible).
+    /// </summary>
+    public Func<bool>? ShouldSilence { get; set; }
+
+    public NotificationService(SettingsService settings)
     {
         _settings = settings;
     }
@@ -25,7 +30,7 @@ public sealed class NotificationService : IDisposable
 
     public void ShowOutage(DiagnosticEntry entry)
     {
-        if (!_settings.Current.NotifyOnOutage)
+        if (!_settings.Current.NotifyOnOutage || IsSilenced())
         {
             return;
         }
@@ -38,7 +43,7 @@ public sealed class NotificationService : IDisposable
 
     public void ShowRecovery(DiagnosticEntry entry)
     {
-        if (!_settings.Current.NotifyOnRecovery)
+        if (!_settings.Current.NotifyOnRecovery || IsSilenced())
         {
             return;
         }
@@ -47,6 +52,27 @@ public sealed class NotificationService : IDisposable
         Show(
             $"Restored — {entry.Hostname}",
             $"{entry.Message}\n{local:yyyy-MM-dd h:mm:ss tt}");
+    }
+
+    /// <summary>Bypasses silence + outage/recovery toggles so Tools → Test Tray Notification always fires.</summary>
+    public void ShowTest()
+    {
+        var local = DateTimeOffset.Now;
+        Show(
+            "SonarPing — Test",
+            $"Tray notifications are working.\n{local:yyyy-MM-dd h:mm:ss tt}");
+    }
+
+    private bool IsSilenced()
+    {
+        try
+        {
+            return ShouldSilence?.Invoke() == true;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private void Show(string title, string body)
@@ -70,5 +96,6 @@ public sealed class NotificationService : IDisposable
 
         _disposed = true;
         BalloonFallback = null;
+        ShouldSilence = null;
     }
 }

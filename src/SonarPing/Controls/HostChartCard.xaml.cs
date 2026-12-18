@@ -26,6 +26,11 @@ public sealed partial class HostChartCard : UserControl
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
+        if (IsLoaded)
+        {
+            return;
+        }
+
         Unbind();
     }
 
@@ -67,7 +72,7 @@ public sealed partial class HostChartCard : UserControl
 
         _boundChart.PropertyChanged -= OnChartPropertyChanged;
         _boundChart.Host.PropertyChanged -= OnHostPropertyChanged;
-        _boundChart.Detach();
+        _boundChart.Detach(PlotControl);
         _boundChart = null;
     }
 
