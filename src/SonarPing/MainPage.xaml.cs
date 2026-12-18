@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -14,12 +15,21 @@ public sealed partial class MainPage : Page
 {
     private ScrollViewer? _logScrollViewer;
     private ItemsStackPanel? _logItemsPanel;
+    private DispatcherQueueTimer? _hostScrollTimer;
+    private HostViewModel? _pendingScrollHost;
+    private DateTime _suppressHostClickUntilUtc;
 
     public MainViewModel ViewModel { get; private set; } = null!;
 
     public MainPage()
     {
         InitializeComponent();
+        // Ctrl+, — VirtualKey lacks OemComma on this target; 0xBC is VK_OEM_COMMA.
+        AppSettingsMenuItem.KeyboardAccelerators.Add(new KeyboardAccelerator
+        {
+            Key = (Windows.System.VirtualKey)0xBC,
+            Modifiers = Windows.System.VirtualKeyModifiers.Control
+        });
         Loaded += MainPage_Loaded;
     }
 
@@ -31,8 +41,13 @@ public sealed partial class MainPage : Page
         ApplyScrollMode();
         ApplyPaneDimensions();
         SyncZoomButtons();
+        SyncStartStopButton();
         SyncThemeMenuChecks();
-        ActualThemeChanged += (_, _) => SyncZoomButtons();
+        ActualThemeChanged += (_, _) =>
+        {
+            SyncZoomButtons();
+            SyncStartStopButton();
+        };
     }
 
     protected override void OnNavigatedTo(NavigationEventArgs e)
@@ -58,6 +73,7 @@ public sealed partial class MainPage : Page
         Bindings.Update();
         ApplyPaneDimensions();
         SyncZoomButtons();
+        SyncStartStopButton();
         SyncThemeMenuChecks();
         ApplyScrollMode();
     }
@@ -74,6 +90,10 @@ public sealed partial class MainPage : Page
         else if (e.PropertyName == nameof(MainViewModel.AppTheme))
         {
             SyncThemeMenuChecks();
+        }
+        else if (e.PropertyName == nameof(MainViewModel.IsRunning))
+        {
+            SyncStartStopButton();
         }
     }
 
@@ -203,6 +223,23 @@ public sealed partial class MainPage : Page
         button.ClearValue(Control.ForegroundProperty);
     }
 
+    private void SyncStartStopButton()
+    {
+        if (ViewModel is null)
+        {
+            return;
+        }
+
+        var styleKey = ViewModel.IsRunning ? "StartStopRunningButtonStyle" : "StartStopStoppedButtonStyle";
+        if (Resources.TryGetValue(styleKey, out var styleObj) && styleObj is Style style)
+        {
+            StartStopButton.Style = style;
+        }
+
+        StartStopButton.ClearValue(Control.BackgroundProperty);
+        StartStopButton.ClearValue(Control.ForegroundProperty);
+    }
+
     private void SyncThemeMenuChecks()
     {
         if (ViewModel is null)
@@ -261,8 +298,80 @@ public sealed partial class MainPage : Page
         }
     }
 
+    private void OnHostsDragItemsCompleted(ListViewBase sender, DragItemsCompletedEventArgs args)
+    {
+        if (ViewModel is null || args.DropResult != Windows.ApplicationModel.DataTransfer.DataPackageOperation.Move)
+        {
+            return;
+        }
+
+        // Read sender.Items because WinUI 3 may fire DragItemsCompleted before the bound
+        // ObservableCollection reflects the post-drop order.
+        var ordered = sender.Items.OfType<HostViewModel>().ToList();
+        ViewModel.ApplyHostOrder(ordered);
+        if (args.Items.FirstOrDefault() is HostViewModel dragged)
+        {
+            ViewModel.SelectedHost = dragged;
+        }
+    }
+
+    private void OnHostsListItemClick(object sender, ItemClickEventArgs e)
+    {
+        if (ViewModel is null || e.ClickedItem is not HostViewModel host || !host.IsCharted)
+        {
+            return;
+        }
+
+        if (DateTime.UtcNow < _suppressHostClickUntilUtc)
+        {
+            return;
+        }
+
+        _pendingScrollHost = host;
+        if (_hostScrollTimer is null)
+        {
+            _hostScrollTimer = DispatcherQueue.CreateTimer();
+            _hostScrollTimer.Interval = TimeSpan.FromMilliseconds(250);
+            _hostScrollTimer.IsRepeating = false;
+            _hostScrollTimer.Tick += (_, _) =>
+            {
+                var target = _pendingScrollHost;
+                _pendingScrollHost = null;
+                if (target is not null && target.IsCharted)
+                {
+                    ScrollChartCardIntoView(target);
+                }
+            };
+        }
+
+        _hostScrollTimer.Stop();
+        _hostScrollTimer.Start();
+    }
+
+    private void ScrollChartCardIntoView(HostViewModel host)
+    {
+        var card = ViewModel?.ChartCards.FirstOrDefault(c => ReferenceEquals(c.Host, host));
+        if (card is null)
+        {
+            return;
+        }
+
+        if (ChartCardsItemsControl.ContainerFromItem(card) is FrameworkElement element)
+        {
+            element.StartBringIntoView(new BringIntoViewOptions
+            {
+                AnimationDesired = true,
+                VerticalAlignmentRatio = 0.0
+            });
+        }
+    }
+
     private async void OnHostsListDoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
     {
+        _hostScrollTimer?.Stop();
+        _pendingScrollHost = null;
+        _suppressHostClickUntilUtc = DateTime.UtcNow.AddMilliseconds(350);
+
         if (ViewModel?.SelectedHost is { } host && XamlRoot is not null)
         {
             var updated = await HostEditorDialog.ShowAsync(XamlRoot, ViewModel.CurrentSettings, host.Config);
@@ -384,7 +493,7 @@ public sealed partial class MainPage : Page
         });
         content.Children.Add(new TextBlock
         {
-            Text = $"Settings JSON: {ViewModel.SettingsFilePath}\nTelemetry DB: {ViewModel.DatabaseFilePath}",
+            Text = $"Local data: {ViewModel.DatabaseFilePath}\n(settings + hosts + telemetry)",
             FontFamily = new FontFamily("Cascadia Mono, Consolas"),
             FontSize = 11,
             IsTextSelectionEnabled = true,

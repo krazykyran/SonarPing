@@ -21,14 +21,15 @@
             <!-- Compact card header -->
             <Grid
                 Grid.Row="0"
-                Padding="10,6,6,6"
+                MinHeight="36"
+                Padding="10,6"
                 BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
                 BorderThickness="0,0,0,1"
                 ColumnSpacing="8">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" MinWidth="200" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
@@ -36,8 +37,10 @@
                     x:Name="SelectCheckBox"
                     Grid.Column="0"
                     MinWidth="0"
+                    MinHeight="0"
                     Padding="0"
                     VerticalAlignment="Center"
+                    VerticalContentAlignment="Center"
                     Checked="OnSelectCheckedChanged"
                     Unchecked="OnSelectCheckedChanged"
                     ToolTipService.ToolTip="Select this host chart for Export" />
@@ -52,44 +55,67 @@
                         Width="8"
                         Height="8"
                         VerticalAlignment="Center" />
+
                     <TextBlock
                         x:Name="HostNameText"
+                        VerticalAlignment="Center"
                         FontSize="13"
                         FontWeight="SemiBold"
-                        VerticalAlignment="Center"
-                        TextTrimming="CharacterEllipsis" />
+                        TextTrimming="CharacterEllipsis"
+                        TextWrapping="NoWrap" />
+
+                    <!-- Chip stays aligned with the name; Cascadia sits optically high — translate down only. -->
                     <Border
-                        Padding="6,1"
+                        Padding="6,2"
                         CornerRadius="4"
                         VerticalAlignment="Center"
                         Background="{ThemeResource SubtleFillColorSecondaryBrush}">
                         <TextBlock
                             x:Name="ProbeTagText"
+                            VerticalAlignment="Center"
                             FontSize="11"
                             FontFamily="Cascadia Mono, Consolas"
-                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            TextWrapping="NoWrap">
+                            <TextBlock.RenderTransform>
+                                <TranslateTransform Y="2" />
+                            </TextBlock.RenderTransform>
+                        </TextBlock>
                     </Border>
+
                     <TextBlock
                         x:Name="IpText"
+                        VerticalAlignment="Center"
                         FontSize="11"
                         FontFamily="Cascadia Mono, Consolas"
-                        VerticalAlignment="Center"
-                        Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                        Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                        TextTrimming="CharacterEllipsis"
+                        TextWrapping="NoWrap">
+                        <TextBlock.RenderTransform>
+                            <TranslateTransform Y="2" />
+                        </TextBlock.RenderTransform>
+                    </TextBlock>
                 </StackPanel>
 
                 <TextBlock
                     x:Name="ViewportStatsText"
                     Grid.Column="2"
                     VerticalAlignment="Center"
+                    HorizontalAlignment="Stretch"
                     FontSize="11"
                     FontFamily="Cascadia Mono, Consolas"
-                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    TextAlignment="Right"
+                    TextWrapping="NoWrap"
+                    TextTrimming="CharacterEllipsis" />
 
                 <Button
                     Grid.Column="3"
                     Style="{StaticResource ToolbarButtonStyle}"
                     Padding="6,4"
-                    MinHeight="24"
+                    MinWidth="32"
+                    MinHeight="28"
+                    VerticalAlignment="Center"
                     Click="OnUnpinClick"
                     ToolTipService.ToolTip="Hide chart (keeps monitoring host)">
                     <FontIcon

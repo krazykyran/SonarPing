@@ -2,10 +2,12 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Input;
 using ScottPlot;
+using ScottPlot.Interactivity.UserActionResponses;
 using ScottPlot.Plottables;
 using ScottPlot.WinUI;
 using SonarPing.Data;
 using SonarPing.Models;
+using Windows.System;
 using Color = ScottPlot.Color;
 
 namespace SonarPing.ViewModels;
@@ -22,11 +24,15 @@ public sealed partial class HostChartViewModel : ObservableObject, IDisposable
     private static readonly Color OutageEdge = Color.FromHex("#C42B1C").WithAlpha(0.45);
     private static readonly Color NoDataFill = Color.FromHex("#8A8A8A").WithAlpha(0.10);
     private static readonly Color WarningLine = Color.FromHex("#9D5D00");
+    private static readonly Color ThresholdLineLight = Color.FromHex("#9D5D00").WithAlpha(0.42);
+    private static readonly Color ThresholdLineDark = Color.FromHex("#E09F24").WithAlpha(0.40);
 
     private const float HoverSnapPixels = 28;
     private const float HoverLabelPadding = 4f;
     private const int DownsampleThreshold = 2000;
     private const int DownsampleBuckets = 700;
+    private const double MinYMaxMs = 10.0;
+    private const double MaxYMaxMs = 60000.0;
 
     private readonly SampleRepository _samples;
     private readonly DiagnosticsRepository _diagnostics;
@@ -34,6 +40,8 @@ public sealed partial class HostChartViewModel : ObservableObject, IDisposable
     private WinUIPlot? _plotControl;
     private bool _isDarkTheme;
     private bool _disposed;
+    private double? _manualYMax;
+    private double _currentYMax = 100.0;
 
     private IReadOnlyList<PingSample> _plottedSamples = Array.Empty<PingSample>();
     private Marker? _hoverMarker;
@@ -83,6 +91,7 @@ public sealed partial class HostChartViewModel : ObservableObject, IDisposable
         _plotControl.ActualThemeChanged += OnPlotThemeChanged;
         _plotControl.PointerReleased += OnPlotPointerReleased;
         _plotControl.PointerWheelChanged += OnPlotPointerWheelChanged;
+        _plotControl.DoubleTapped += OnPlotDoubleTapped;
         _plotControl.PointerMoved += OnPlotPointerMoved;
         _plotControl.PointerExited += OnPlotPointerExited;
 
@@ -92,9 +101,16 @@ public sealed partial class HostChartViewModel : ObservableObject, IDisposable
         RefreshPlot();
     }
 
-    public void Detach()
+    public void Detach(WinUIPlot? expectedControl = null)
     {
         if (_plotControl is null)
+        {
+            return;
+        }
+
+        // Ignore stale Unloaded calls from a replaced HostChartCard container after
+        // ItemsControl re-realizes items during a reorder.
+        if (expectedControl is not null && !ReferenceEquals(_plotControl, expectedControl))
         {
             return;
         }
@@ -102,6 +118,7 @@ public sealed partial class HostChartViewModel : ObservableObject, IDisposable
         _plotControl.ActualThemeChanged -= OnPlotThemeChanged;
         _plotControl.PointerReleased -= OnPlotPointerReleased;
         _plotControl.PointerWheelChanged -= OnPlotPointerWheelChanged;
+        _plotControl.DoubleTapped -= OnPlotDoubleTapped;
         _plotControl.PointerMoved -= OnPlotPointerMoved;
         _plotControl.PointerExited -= OnPlotPointerExited;
         _plotControl = null;
@@ -164,6 +181,9 @@ public sealed partial class HostChartViewModel : ObservableObject, IDisposable
         plotControl.Menu = null;
         plotControl.UserInputProcessor.LeftClickDragPan(enable: true, horizontal: true, vertical: false);
         plotControl.UserInputProcessor.RightClickDragZoom(enable: true, horizontal: true, vertical: false);
+        // Disable unconditional wheel zoom so plain scrolling moves the parent ScrollViewer;
+        // Ctrl + scroll is handled explicitly in OnPlotPointerWheelChanged.
+        plotControl.UserInputProcessor.RemoveAll<MouseWheelZoom>();
     }
 
     private void OnPlotPointerReleased(object sender, PointerRoutedEventArgs e) =>
@@ -171,7 +191,92 @@ public sealed partial class HostChartViewModel : ObservableObject, IDisposable
 
     private void OnPlotPointerWheelChanged(object sender, PointerRoutedEventArgs e)
     {
-        _plotControl?.DispatcherQueue.TryEnqueue(() => PushPlotLimitsToCoordinator(exitLiveFollow: true));
+        if (_plotControl is null || _disposed)
+        {
+            return;
+        }
+
+        var point = e.GetCurrentPoint(_plotControl);
+        var delta = point.Properties.MouseWheelDelta;
+        if (delta == 0)
+        {
+            return;
+        }
+
+        var plot = _plotControl.Plot;
+        var dataRect = plot.LastRender.DataRect;
+        var scale = (float)Math.Max(0.1, plot.ScaleFactor);
+        var xDip = (float)(point.Position.X * _plotControl.DisplayScale) / scale;
+        var yDip = (float)(point.Position.Y * _plotControl.DisplayScale) / scale;
+
+        // Hovering over the left Y-axis gutter zooms this chart's ms scale (anchored at 0)
+        // without changing Live follow or scrolling the chart stack.
+        if (IsOverYAxis(dataRect, xDip, yDip))
+        {
+            e.Handled = true;
+            var yFactor = Math.Pow(0.8, delta / 120.0);
+            var baseMax = _manualYMax ?? _currentYMax;
+            var newYMax = Math.Clamp(baseMax * yFactor, MinYMaxMs, MaxYMaxMs);
+            _manualYMax = newYMax;
+            ApplyYAxisLimits(plot, newYMax);
+            _plotControl.Refresh();
+            return;
+        }
+
+        if (!e.KeyModifiers.HasFlag(VirtualKeyModifiers.Control))
+        {
+            return;
+        }
+
+        e.Handled = true;
+
+        var anchor = dataRect.HasArea
+            ? Math.Clamp((xDip - dataRect.Left) / dataRect.Width, 0.0, 1.0)
+            : 0.5;
+
+        var factor = Math.Pow(0.8, delta / 120.0);
+        var currentWidth = _timeline.ViewportWidth;
+        var newSeconds = Math.Clamp(currentWidth.TotalSeconds * factor, 10.0, TimeSpan.FromDays(14).TotalSeconds);
+        var newWidth = TimeSpan.FromSeconds(newSeconds);
+        var anchorUtc = _timeline.ViewportStart + TimeSpan.FromTicks((long)(currentWidth.Ticks * anchor));
+        var newStart = anchorUtc - TimeSpan.FromTicks((long)(newWidth.Ticks * anchor));
+
+        _timeline.SyncFromChart(this, newStart, newWidth, exitLiveFollow: true);
+    }
+
+    private void OnPlotDoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
+    {
+        if (_plotControl is null || _disposed || _manualYMax is null)
+        {
+            return;
+        }
+
+        var plot = _plotControl.Plot;
+        var dataRect = plot.LastRender.DataRect;
+        var pos = e.GetPosition(_plotControl);
+        var scale = (float)Math.Max(0.1, plot.ScaleFactor);
+        var xDip = (float)(pos.X * _plotControl.DisplayScale) / scale;
+        var yDip = (float)(pos.Y * _plotControl.DisplayScale) / scale;
+
+        if (!IsOverYAxis(dataRect, xDip, yDip))
+        {
+            return;
+        }
+
+        e.Handled = true;
+        _manualYMax = null;
+        RefreshPlotSafe();
+    }
+
+    private static bool IsOverYAxis(PixelRect dataRect, float xDip, float yDip) =>
+        dataRect.HasArea && xDip >= 0f && xDip < dataRect.Left && yDip >= dataRect.Top && yDip <= dataRect.Bottom;
+
+    private void ApplyYAxisLimits(Plot plot, double max)
+    {
+        _currentYMax = max;
+        plot.Axes.SetLimitsY(0, max);
+        plot.Axes.Rules.Clear();
+        plot.Axes.Rules.Add(new ScottPlot.AxisRules.LockedVertical(plot.Axes.Left, 0, max));
     }
 
     private void PushPlotLimitsToCoordinator(bool exitLiveFollow)
@@ -292,6 +397,15 @@ public sealed partial class HostChartViewModel : ObservableObject, IDisposable
 
         AddNoDataRegions(plot, xs, effectiveGapDays);
         AddOutageRegions(plot, xs, failed, effectiveGapDays, halfSampleDays);
+
+        if (Host.Config.ShowWarningThresholdLine && Host.Config.WarningThresholdMs > 0)
+        {
+            var thresholdLine = plot.Add.HorizontalLine(Host.Config.WarningThresholdMs);
+            thresholdLine.Color = _isDarkTheme ? ThresholdLineDark : ThresholdLineLight;
+            thresholdLine.LineWidth = 1.0f;
+            thresholdLine.LinePattern = LinePattern.Dashed;
+        }
+
         AddRttSeries(plot, xs, ys, effectiveGapDays);
 
         // Draw high-latency warning markers (cap at 250 on 7d views so markers never overwhelm the plot).
@@ -318,22 +432,10 @@ public sealed partial class HostChartViewModel : ObservableObject, IDisposable
         plot.Axes.Bottom.TickGenerator = new LocalTimeFromUtcTickGenerator();
         plot.Axes.SetLimitsX(start.UtcDateTime.ToOADate(), end.UtcDateTime.ToOADate());
 
-        var maxFinite = 0.0;
-        var hasFinite = false;
-        foreach (var v in ys)
-        {
-            if (!double.IsNaN(v))
-            {
-                hasFinite = true;
-                if (v > maxFinite) maxFinite = v;
-            }
-        }
-
-        var max = hasFinite ? Math.Max(10, maxFinite * 1.15) : 100;
-        plot.Axes.SetLimitsY(0, max);
-
-        plot.Axes.Rules.Clear();
-        plot.Axes.Rules.Add(new ScottPlot.AxisRules.LockedVertical(plot.Axes.Left, 0, max));
+        var defaultMax = Host.Config.WarningThresholdMs > 0
+            ? Math.Clamp((double)Host.Config.WarningThresholdMs, MinYMaxMs, MaxYMaxMs)
+            : 100.0;
+        ApplyYAxisLimits(plot, _manualYMax ?? defaultMax);
 
         EnsureHoverOverlays(plot);
         _plotControl.Refresh();
@@ -514,6 +616,8 @@ public sealed partial class HostChartViewModel : ObservableObject, IDisposable
         var scale = (float)Math.Max(0.1, plot.ScaleFactor);
         var minX = dataRect.HasArea ? dataRect.Left * scale : float.NegativeInfinity;
         var maxX = dataRect.HasArea ? dataRect.Right * scale : float.PositiveInfinity;
+        var minY = dataRect.HasArea ? dataRect.Top * scale - 1f : float.NegativeInfinity;
+        var maxY = dataRect.HasArea ? dataRect.Bottom * scale + 1f : float.PositiveInfinity;
         var bestIndex = -1;
         var bestDistSq = double.MaxValue;
         var maxDistSq = HoverSnapPixels * HoverSnapPixels;
@@ -524,7 +628,7 @@ public sealed partial class HostChartViewModel : ObservableObject, IDisposable
             var x = candidate.TimestampUtc.UtcDateTime.ToOADate();
             var y = candidate.Success && candidate.RttMs is long rtt && rtt >= 0 ? rtt : 0;
             var pixel = plot.GetPixel(new Coordinates(x, y));
-            if (pixel.X < minX || pixel.X > maxX)
+            if (pixel.X < minX || pixel.X > maxX || pixel.Y < minY || pixel.Y > maxY)
             {
                 continue;
             }

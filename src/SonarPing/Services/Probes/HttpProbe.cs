@@ -53,7 +53,7 @@ public sealed class HttpProbe : IProbe
                 ConnectTimeout = TimeSpan.FromMilliseconds(Math.Max(250, target.TimeoutMs))
             };
 
-            if (target.HttpIgnoreTlsErrors)
+            if (target.HttpIgnoreTlsErrors == true)
             {
                 handler.SslOptions.RemoteCertificateValidationCallback = (_, _, _, _) => true;
             }

@@ -4,6 +4,7 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media.Imaging;
+using SonarPing.Services;
 using SonarPing.ViewModels;
 using Windows.UI;
 using WinRT.Interop;
@@ -16,27 +17,53 @@ public sealed partial class MainWindow : Window
     private const nint IconSmall = 0;
     private const nint IconBig = 1;
 
+    private MainViewModel? _viewModel;
+    private WindowPlacementTracker? _placement;
+
     public MainWindow()
     {
         InitializeComponent();
 
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
+        Title = "SonarPing";
+        AppWindow.Title = "SonarPing";
         ApplyWindowIcon();
+        // Default size; RestoreAndTrackPlacement overrides from settings when available.
         AppWindow.Resize(new Windows.Graphics.SizeInt32(1280, 840));
 
         // Keep caption button glyphs in sync with Light/Dark/System theme changes.
         RootGrid.ActualThemeChanged += (_, _) => ApplyCaptionButtonColors();
         Activated += (_, _) => ApplyCaptionButtonColors();
+        Closed += (_, _) =>
+        {
+            _placement?.Dispose();
+            _placement = null;
+        };
         ApplyCaptionButtonColors();
+    }
+
+    public void RestoreAndTrackPlacement(SettingsService settings)
+    {
+        _placement?.Dispose();
+        _placement = new WindowPlacementTracker(this, settings);
+        _placement.Restore();
     }
 
     public void NavigateToMain(MainViewModel viewModel)
     {
-        viewModel.ThemeRequested += (_, theme) => ApplyTheme(theme);
+        if (_viewModel is not null)
+        {
+            _viewModel.ThemeRequested -= OnThemeRequested;
+        }
+
+        _viewModel = viewModel;
+        _viewModel.ThemeRequested += OnThemeRequested;
         ApplyTheme(viewModel.AppTheme);
         RootFrame.Navigate(typeof(MainPage), viewModel);
     }
+
+    private void OnThemeRequested(object? sender, string theme) => ApplyTheme(theme);
 
     public void ApplyTheme(string theme)
     {

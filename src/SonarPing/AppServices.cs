@@ -14,7 +14,7 @@ public sealed class AppServices : IAsyncDisposable
     public SqliteDb Db { get; }
     public SampleRepository Samples { get; }
     public DiagnosticsRepository DiagnosticsRepo { get; }
-    public JsonSettingsService Settings { get; }
+    public SettingsService Settings { get; }
     public ProbeFactory Probes { get; }
     public MonitorCoordinator Coordinator { get; }
     public ChartTimelineCoordinator Timeline { get; }
@@ -30,7 +30,7 @@ public sealed class AppServices : IAsyncDisposable
 
         Samples = new SampleRepository(Db);
         DiagnosticsRepo = new DiagnosticsRepository(Db);
-        Settings = new JsonSettingsService(Db, Samples);
+        Settings = new SettingsService(Db, Samples);
         Settings.LoadOrMigrate();
 
         Probes = new ProbeFactory();

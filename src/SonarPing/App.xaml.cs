@@ -21,8 +21,10 @@ public partial class App : Application
     {
         _window = new MainWindow();
         _services = new AppServices(_window.DispatcherQueue);
-        ((MainWindow)_window).NavigateToMain(Services.Main);
+        var mainWindow = (MainWindow)_window;
+        mainWindow.NavigateToMain(Services.Main);
         Services.Main.AttachWindow(_window);
+        mainWindow.RestoreAndTrackPlacement(Services.Settings);
         _window.Activate();
 
         _window.Closed += async (_, _) =>

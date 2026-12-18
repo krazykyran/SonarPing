@@ -60,6 +60,95 @@ public static class HostEditorDialog
             Text = string.Equals(model.DisplayName, model.Address, StringComparison.Ordinal) ? string.Empty : model.DisplayName
         };
 
+        string? lastAutoDisplayName = null;
+        MenuFlyout CreatePresetFlyout() => new()
+        {
+            Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight
+        };
+        void AddPresetGroup(MenuFlyout flyout, params (string Label, string Address, string SuggestedName)[] items)
+        {
+            if (flyout.Items.Count > 0)
+            {
+                flyout.Items.Add(new MenuFlyoutSeparator());
+            }
+
+            foreach (var (label, address, suggestedName) in items)
+            {
+                var item = new MenuFlyoutItem { Text = label };
+                item.Click += (_, _) =>
+                {
+                    addressBox.Text = address;
+                    if (string.IsNullOrWhiteSpace(displayNameBox.Text)
+                        || string.Equals(displayNameBox.Text.Trim(), lastAutoDisplayName, StringComparison.Ordinal))
+                    {
+                        displayNameBox.Text = suggestedName;
+                        lastAutoDisplayName = suggestedName;
+                    }
+                };
+                flyout.Items.Add(item);
+            }
+        }
+
+        var dnsPresetFlyout = CreatePresetFlyout();
+        AddPresetGroup(
+            dnsPresetFlyout,
+            ("Google — 8.8.8.8", "8.8.8.8", "Google DNS"),
+            ("Google — 8.8.4.4", "8.8.4.4", "Google DNS (secondary)"));
+        AddPresetGroup(
+            dnsPresetFlyout,
+            ("Cloudflare — 1.1.1.1", "1.1.1.1", "Cloudflare DNS"),
+            ("Cloudflare — 1.0.0.1", "1.0.0.1", "Cloudflare DNS (secondary)"));
+        AddPresetGroup(
+            dnsPresetFlyout,
+            ("Quad9 — 9.9.9.9", "9.9.9.9", "Quad9 DNS"),
+            ("Quad9 — 149.112.112.112", "149.112.112.112", "Quad9 DNS (secondary)"));
+        AddPresetGroup(
+            dnsPresetFlyout,
+            ("OpenDNS — 208.67.222.222", "208.67.222.222", "OpenDNS"),
+            ("OpenDNS — 208.67.220.220", "208.67.220.220", "OpenDNS (secondary)"));
+
+        var httpPresetFlyout = CreatePresetFlyout();
+        AddPresetGroup(
+            httpPresetFlyout,
+            ("Google (Android) — connectivitycheck.gstatic.com", "https://connectivitycheck.gstatic.com/generate_204", "Google Connectivity"),
+            ("Google — www.google.com/generate_204", "https://www.google.com/generate_204", "Google HTTP 204"),
+            ("Cloudflare — cp.cloudflare.com/generate_204", "https://cp.cloudflare.com/generate_204", "Cloudflare HTTP 204"),
+            ("Apple — captive.apple.com", "https://captive.apple.com/hotspot-detect.html", "Apple Captive Check"),
+            ("Mozilla (Firefox) — detectportal.firefox.com", "https://detectportal.firefox.com/success.txt", "Firefox Detect Portal"));
+        AddPresetGroup(
+            httpPresetFlyout,
+            ("Microsoft (Windows, HTTP) — msftconnecttest.com", "http://www.msftconnecttest.com/connecttest.txt", "Microsoft Connect Test"));
+
+        var ntpPresetFlyout = CreatePresetFlyout();
+        AddPresetGroup(
+            ntpPresetFlyout,
+            ("Cloudflare — time.cloudflare.com", "time.cloudflare.com", "Cloudflare NTP"),
+            ("Google — time.google.com", "time.google.com", "Google NTP"),
+            ("Microsoft — time.windows.com", "time.windows.com", "Windows NTP"),
+            ("Apple — time.apple.com", "time.apple.com", "Apple NTP"),
+            ("AWS — time.aws.com", "time.aws.com", "AWS NTP"),
+            ("NIST — time.nist.gov", "time.nist.gov", "NIST NTP"));
+        AddPresetGroup(
+            ntpPresetFlyout,
+            ("NTP Pool (Global) — pool.ntp.org", "pool.ntp.org", "NTP Pool"),
+            ("NTP Pool (Australia) — au.pool.ntp.org", "au.pool.ntp.org", "NTP Pool AU"));
+
+        var addressPresetButton = new DropDownButton
+        {
+            Content = "Presets",
+            MinHeight = 32,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            Margin = new Thickness(6, 0, 0, 0)
+        };
+
+        var addressRow = new Grid();
+        addressRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        addressRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(addressBox, 0);
+        Grid.SetColumn(addressPresetButton, 1);
+        addressRow.Children.Add(addressBox);
+        addressRow.Children.Add(addressPresetButton);
+
         // Probe-specific controls
         var portBox = new NumberBox
         {
@@ -73,8 +162,8 @@ public static class HostEditorDialog
         var dnsQueryBox = new TextBox
         {
             Header = "DNS query domain",
-            PlaceholderText = "example.com",
-            Text = string.IsNullOrWhiteSpace(model.QueryName) ? "example.com" : model.QueryName
+            PlaceholderText = "e.g. google.com",
+            Text = string.IsNullOrWhiteSpace(model.QueryName) ? string.Empty : model.QueryName
         };
 
         var dnsRecordCombo = new ComboBox
@@ -126,7 +215,7 @@ public static class HostEditorDialog
         var httpIgnoreTlsCheck = new CheckBox
         {
             Content = "Ignore TLS certificate errors (self-signed internal devices)",
-            IsChecked = model.HttpIgnoreTlsErrors
+            IsChecked = model.HttpIgnoreTlsErrors == true
         };
 
         var grpcModeCombo = new ComboBox
@@ -159,13 +248,13 @@ public static class HostEditorDialog
         var grpcUseTlsCheck = new CheckBox
         {
             Content = "Use TLS (HTTPS) — leave unchecked for Starlink Dishy plaintext HTTP/2",
-            IsChecked = model.GrpcUseTls
+            IsChecked = model.GrpcUseTls == true
         };
 
         var grpcIgnoreTlsCheck = new CheckBox
         {
             Content = "Ignore TLS certificate errors",
-            IsChecked = model.GrpcIgnoreTlsErrors
+            IsChecked = model.GrpcIgnoreTlsErrors == true
         };
 
         var httpStatusRow = new Grid { ColumnSpacing = 10 };
@@ -234,6 +323,7 @@ public static class HostEditorDialog
 
         var enabledCheck = new CheckBox { Content = "Enabled for monitoring", IsChecked = model.IsEnabled };
         var chartedCheck = new CheckBox { Content = "Show in chart stack", IsChecked = model.IsCharted };
+        var showThresholdCheck = new CheckBox { Content = "Show threshold line on chart", IsChecked = model.ShowWarningThresholdLine };
         var flagsRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16 };
         flagsRow.Children.Add(enabledCheck);
         flagsRow.Children.Add(chartedCheck);
@@ -283,6 +373,28 @@ public static class HostEditorDialog
                 }
             }
 
+            if (selectedType == ProbeType.Dns)
+            {
+                addressPresetButton.Flyout = dnsPresetFlyout;
+                addressPresetButton.Visibility = Visibility.Visible;
+                ToolTipService.SetToolTip(addressPresetButton, "Pick a common public DNS server");
+            }
+            else if (isHttp)
+            {
+                addressPresetButton.Flyout = httpPresetFlyout;
+                addressPresetButton.Visibility = Visibility.Visible;
+                ToolTipService.SetToolTip(addressPresetButton, "Pick a common HTTP/S connectivity-check endpoint");
+            }
+            else if (selectedType == ProbeType.Ntp)
+            {
+                addressPresetButton.Flyout = ntpPresetFlyout;
+                addressPresetButton.Visibility = Visibility.Visible;
+                ToolTipService.SetToolTip(addressPresetButton, "Pick a common public NTP server");
+            }
+            else
+            {
+                addressPresetButton.Visibility = Visibility.Collapsed;
+            }
             addressBox.Header = isHttp ? "Target URL" : "Host / IP address";
             addressBox.PlaceholderText = selectedType switch
             {
@@ -308,19 +420,32 @@ public static class HostEditorDialog
         grpcUseTlsCheck.Checked += (_, _) => UpdateVisibility(resetDefaultPort: false);
         grpcUseTlsCheck.Unchecked += (_, _) => UpdateVisibility(resetDefaultPort: false);
 
-        var rootPanel = new StackPanel { Spacing = 10, MinWidth = 420 };
+        var rootPanel = new StackPanel
+        {
+            Spacing = 10,
+            MinWidth = 420,
+            Padding = new Thickness(0, 0, 16, 0)
+        };
         rootPanel.Children.Add(probeCombo);
-        rootPanel.Children.Add(addressBox);
+        rootPanel.Children.Add(addressRow);
         rootPanel.Children.Add(displayNameBox);
         rootPanel.Children.Add(probeSpecificPanel);
         rootPanel.Children.Add(timingRow);
         rootPanel.Children.Add(flagsRow);
+        rootPanel.Children.Add(showThresholdCheck);
         rootPanel.Children.Add(errorText);
 
         var dialog = new ContentDialog
         {
             Title = isEdit ? "Host Properties" : "Add Host",
-            Content = new ScrollViewer { Content = rootPanel, MaxHeight = 520 },
+            Content = new ScrollViewer
+            {
+                Content = rootPanel,
+                MaxHeight = 520,
+                Margin = new Thickness(0, 0, -16, 0),
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+            },
             PrimaryButtonText = isEdit ? "Save" : "Add Host",
             CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Primary,
@@ -357,27 +482,27 @@ public static class HostEditorDialog
             ? (int)Math.Clamp(double.IsNaN(portBox.Value) ? (ProbeTypeInfo.GetDefaultPort(chosenType) ?? 443) : portBox.Value, 1, 65535)
             : null;
         model.QueryName = chosenType == ProbeType.Dns
-            ? (string.IsNullOrWhiteSpace(dnsQueryBox.Text) ? "example.com" : dnsQueryBox.Text.Trim())
-            : model.QueryName;
+            ? (string.IsNullOrWhiteSpace(dnsQueryBox.Text) ? "google.com" : dnsQueryBox.Text.Trim())
+            : null;
         model.DnsRecordType = chosenType == ProbeType.Dns
             ? (dnsRecordCombo.SelectedItem as string ?? "A")
-            : model.DnsRecordType;
+            : null;
         model.SnmpCommunity = chosenType == ProbeType.SnmpV2c
             ? (string.IsNullOrWhiteSpace(snmpCommunityBox.Text) ? "public" : snmpCommunityBox.Text.Trim())
-            : model.SnmpCommunity;
+            : null;
         model.SnmpOid = chosenType == ProbeType.SnmpV2c
             ? (string.IsNullOrWhiteSpace(snmpOidBox.Text) ? "1.3.6.1.2.1.1.3.0" : snmpOidBox.Text.Trim())
-            : model.SnmpOid;
+            : null;
         model.HttpMethod = chosenType == ProbeType.Http
             ? (httpMethodCombo.SelectedItem as string ?? "HEAD")
-            : model.HttpMethod;
+            : null;
         model.HttpExpectedStatusMin = chosenType == ProbeType.Http
             ? (int)Math.Clamp(double.IsNaN(httpMinBox.Value) ? 200 : httpMinBox.Value, 100, 599)
-            : model.HttpExpectedStatusMin;
+            : null;
         model.HttpExpectedStatusMax = chosenType == ProbeType.Http
             ? (int)Math.Clamp(double.IsNaN(httpMaxBox.Value) ? 399 : httpMaxBox.Value, 100, 599)
-            : model.HttpExpectedStatusMax;
-        model.HttpIgnoreTlsErrors = chosenType == ProbeType.Http && httpIgnoreTlsCheck.IsChecked == true;
+            : null;
+        model.HttpIgnoreTlsErrors = chosenType == ProbeType.Http ? httpIgnoreTlsCheck.IsChecked == true : null;
         if (chosenType == ProbeType.Grpc)
         {
             model.GrpcMode = ((GrpcModeOption)grpcModeCombo.SelectedItem).Mode;
@@ -386,11 +511,22 @@ public static class HostEditorDialog
                 : grpcMethodBox.Text.Trim();
             model.GrpcServiceName = string.IsNullOrWhiteSpace(grpcServiceBox.Text) ? null : grpcServiceBox.Text.Trim();
             model.GrpcUseTls = grpcUseTlsCheck.IsChecked == true;
-            model.GrpcIgnoreTlsErrors = model.GrpcUseTls && grpcIgnoreTlsCheck.IsChecked == true;
+            model.GrpcIgnoreTlsErrors = model.GrpcUseTls == true && grpcIgnoreTlsCheck.IsChecked == true;
         }
+        else
+        {
+            model.GrpcMode = null;
+            model.GrpcMethod = null;
+            model.GrpcServiceName = null;
+            model.GrpcUseTls = null;
+            model.GrpcIgnoreTlsErrors = null;
+        }
+
+        model.NormalizeProbeSettings();
         model.IntervalSeconds = (int)Math.Clamp(double.IsNaN(intervalBox.Value) ? defaults.DefaultIntervalSeconds : intervalBox.Value, 1, 3600);
         model.TimeoutMs = (int)Math.Clamp(double.IsNaN(timeoutBox.Value) ? defaults.DefaultTimeoutMs : timeoutBox.Value, 250, 30000);
         model.WarningThresholdMs = (int)Math.Clamp(double.IsNaN(warnBox.Value) ? defaults.DefaultWarningThresholdMs : warnBox.Value, 1, 60000);
+        model.ShowWarningThresholdLine = showThresholdCheck.IsChecked == true;
         model.IsEnabled = enabledCheck.IsChecked == true;
         model.IsCharted = chartedCheck.IsChecked == true;
 

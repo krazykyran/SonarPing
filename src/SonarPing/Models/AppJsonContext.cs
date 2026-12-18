@@ -8,7 +8,7 @@ namespace SonarPing.Models;
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     UseStringEnumConverter = true)]
 [JsonSerializable(typeof(AppSettings))]
-[JsonSerializable(typeof(WorkspaceProfile))]
+[JsonSerializable(typeof(HostsExportDocument))]
 [JsonSerializable(typeof(ExportDocument))]
 internal sealed partial class AppJsonContext : JsonSerializerContext
 {

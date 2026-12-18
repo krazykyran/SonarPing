@@ -164,6 +164,19 @@ public sealed class SqliteDb : IDisposable
                 migrate.ExecuteNonQuery();
             }
 
+            // App settings + host list (single local profile alongside telemetry).
+            using (var cmd = connection.CreateCommand())
+            {
+                cmd.CommandText =
+                    """
+                    CREATE TABLE IF NOT EXISTS settings (
+                        key   TEXT PRIMARY KEY NOT NULL,
+                        value TEXT NOT NULL
+                    );
+                    """;
+                cmd.ExecuteNonQuery();
+            }
+
             // Indexes for fast multi-host & long-window (24h/7d) range queries.
             using (var idx = connection.CreateCommand())
             {
@@ -186,11 +199,48 @@ public sealed class SqliteDb : IDisposable
         });
     }
 
+    public string? GetSetting(string key)
+    {
+        return Run(connection =>
+        {
+            using var cmd = connection.CreateCommand();
+            cmd.CommandText = "SELECT value FROM settings WHERE key = $key LIMIT 1;";
+            cmd.Parameters.AddWithValue("$key", key);
+            return cmd.ExecuteScalar() as string;
+        });
+    }
+
+    public void SetSetting(string key, string value)
+    {
+        Run(connection =>
+        {
+            using var cmd = connection.CreateCommand();
+            cmd.CommandText =
+                """
+                INSERT INTO settings(key, value) VALUES($key, $value)
+                ON CONFLICT(key) DO UPDATE SET value = excluded.value;
+                """;
+            cmd.Parameters.AddWithValue("$key", key);
+            cmd.Parameters.AddWithValue("$value", value);
+            cmd.ExecuteNonQuery();
+        });
+    }
+
+    public void ClearSettingsTable()
+    {
+        Run(connection =>
+        {
+            using var cmd = connection.CreateCommand();
+            cmd.CommandText = "DELETE FROM settings;";
+            cmd.ExecuteNonQuery();
+        });
+    }
+
     /// <summary>
-    /// Reads legacy Stage 1 SQLite settings rows (if the old settings table still exists)
-    /// and then drops the settings table so SQLite holds strictly telemetry tables.
+    /// Reads Stage 1 key/value settings when present and the Stage 2 <c>AppSettings</c>
+    /// blob has not been written yet. Caller is responsible for clearing after migrate.
     /// </summary>
-    public Dictionary<string, string>? TryReadLegacySettingsAndDrop()
+    public Dictionary<string, string>? TryReadStage1Settings()
     {
         return Run(connection =>
         {
@@ -210,29 +260,12 @@ public sealed class SqliteDb : IDisposable
                 }
             }
 
-            using (var drop = connection.CreateCommand())
+            if (result.ContainsKey("AppSettings") || !result.ContainsKey("Host"))
             {
-                drop.CommandText = "DROP TABLE settings;";
-                drop.ExecuteNonQuery();
+                return null;
             }
 
             return result;
-        });
-    }
-
-    /// <summary>Ensures any leftover legacy settings table is removed even if settings.json already exists.</summary>
-    public void DropLegacySettingsTableIfExists()
-    {
-        Run(connection =>
-        {
-            if (!TableExists(connection, "settings"))
-            {
-                return;
-            }
-
-            using var drop = connection.CreateCommand();
-            drop.CommandText = "DROP TABLE settings;";
-            drop.ExecuteNonQuery();
         });
     }
 

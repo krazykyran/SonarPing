@@ -28,7 +28,8 @@ public sealed class GrpcProbe : IProbe
         var host = ProbeHelpers.ExtractHostname(
             string.IsNullOrWhiteSpace(target.Address) ? DefaultStarlinkAddress : target.Address);
         var port = target.EffectivePort > 0 ? target.EffectivePort : DefaultStarlinkPort;
-        var scheme = target.GrpcUseTls ? "https" : "http";
+        var useTls = target.GrpcUseTls == true;
+        var scheme = useTls ? "https" : "http";
 
         var methodPath = string.IsNullOrWhiteSpace(target.GrpcMethod)
             ? (isHealthCheck ? HealthCheckMethodPath : StarlinkMethodPath)
@@ -69,7 +70,7 @@ public sealed class GrpcProbe : IProbe
                 ConnectTimeout = TimeSpan.FromMilliseconds(Math.Max(250, target.TimeoutMs))
             };
 
-            if (target.GrpcUseTls && target.GrpcIgnoreTlsErrors)
+            if (useTls && target.GrpcIgnoreTlsErrors == true)
             {
                 handler.SslOptions.RemoteCertificateValidationCallback = (_, _, _, _) => true;
             }
