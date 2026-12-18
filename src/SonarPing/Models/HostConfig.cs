@@ -37,7 +37,7 @@ public sealed class HostConfig
 
     public bool? HttpIgnoreTlsErrors { get; set; }
 
-    /// <summary>gRPC probe mode: "StarlinkDishy" (default) or "HealthCheck".</summary>
+    /// <summary>gRPC probe mode: "StarlinkDishyPop" (default) or "HealthCheck".</summary>
     public string? GrpcMode { get; set; }
 
     /// <summary>gRPC method path (default Starlink Dishy /SpaceX.API.Device.Device/Handle).</summary>
@@ -125,7 +125,8 @@ public sealed class HostConfig
         if (ProbeType == ProbeType.Grpc)
         {
             var isHealth = string.Equals(GrpcMode, "HealthCheck", StringComparison.OrdinalIgnoreCase);
-            GrpcMode = isHealth ? "HealthCheck" : "StarlinkDishy";
+            // Legacy "StarlinkDishy" normalizes to StarlinkDishyPop on save/load.
+            GrpcMode = isHealth ? "HealthCheck" : "StarlinkDishyPop";
             GrpcMethod = string.IsNullOrWhiteSpace(GrpcMethod)
                 ? (isHealth ? "/grpc.health.v1.Health/Check" : "/SpaceX.API.Device.Device/Handle")
                 : GrpcMethod.Trim();

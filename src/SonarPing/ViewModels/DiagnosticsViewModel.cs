@@ -37,16 +37,11 @@ public sealed partial class DiagnosticsViewModel : ObservableObject, IDiagnostic
     public partial int ErrorCount { get; set; }
 
     [ObservableProperty]
-    public partial bool IsPaused { get; set; }
-
-    [ObservableProperty]
     public partial DiagnosticEntry? SelectedEntry { get; set; }
 
     public ObservableCollection<DiagnosticEntry> Diagnostics { get; } = new();
 
     public ObservableCollection<DiagnosticEntry> FilteredDiagnostics { get; } = new();
-
-    public string PauseLabel => IsPaused ? "Resume" : "Pause";
 
     public DiagnosticsViewModel(DiagnosticsRepository repo)
     {
@@ -170,10 +165,6 @@ public sealed partial class DiagnosticsViewModel : ObservableObject, IDiagnostic
     partial void OnShowWarningDiagnosticsChanged(bool value) => RefreshDiagnosticsView();
     partial void OnShowErrorDiagnosticsChanged(bool value) => RefreshDiagnosticsView();
     partial void OnDiagnosticSearchTextChanged(string value) => RefreshDiagnosticsView();
-    partial void OnIsPausedChanged(bool value) => OnPropertyChanged(nameof(PauseLabel));
-
-    [RelayCommand]
-    private void TogglePause() => IsPaused = !IsPaused;
 
     [RelayCommand]
     private void Clear()

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Reflection;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -61,13 +62,11 @@ public sealed partial class MainPage : Page
         if (ViewModel is not null)
         {
             ViewModel.PropertyChanged -= ViewModel_PropertyChanged;
-            ViewModel.Diagnostics.PropertyChanged -= Diagnostics_PropertyChanged;
             ViewModel.Timeline.PropertyChanged -= Timeline_PropertyChanged;
         }
 
         ViewModel = vm;
         ViewModel.PropertyChanged += ViewModel_PropertyChanged;
-        ViewModel.Diagnostics.PropertyChanged += Diagnostics_PropertyChanged;
         ViewModel.Timeline.PropertyChanged += Timeline_PropertyChanged;
 
         Bindings.Update();
@@ -105,13 +104,6 @@ public sealed partial class MainPage : Page
         }
     }
 
-    private void Diagnostics_PropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
-    {
-        if (e.PropertyName is nameof(DiagnosticsViewModel.IsPaused) or nameof(DiagnosticsViewModel.PauseLabel))
-        {
-            ApplyScrollMode();
-        }
-    }
 
     private void ApplyPaneDimensions()
     {
@@ -327,6 +319,11 @@ public sealed partial class MainPage : Page
             return;
         }
 
+        ScheduleScrollChartCardIntoView(host);
+    }
+
+    private void ScheduleScrollChartCardIntoView(HostViewModel host)
+    {
         _pendingScrollHost = host;
         if (_hostScrollTimer is null)
         {
@@ -480,11 +477,13 @@ public sealed partial class MainPage : Page
             return;
         }
 
+        var (version, author, company) = GetAppIdentity();
+
         var content = new StackPanel { Spacing = 8, MaxWidth = 420 };
         content.Children.Add(new TextBlock
         {
-            Text = "SonarPing — Stage 2 Workbench",
-            Style = (Style)Application.Current.Resources["SubtitleTextBlockStyle"]
+            Text = $"Version {version}\nAuthor: {author}\nCompany: {company}",
+            TextWrapping = TextWrapping.Wrap
         });
         content.Children.Add(new TextBlock
         {
@@ -502,7 +501,7 @@ public sealed partial class MainPage : Page
 
         var dialog = new ContentDialog
         {
-            Title = "About SonarPing",
+            Title = "SonarPing",
             Content = content,
             PrimaryButtonText = "Open Data Folder",
             CloseButtonText = "Close",
@@ -550,12 +549,6 @@ public sealed partial class MainPage : Page
             return;
         }
 
-        if (ViewModel.Diagnostics.IsPaused)
-        {
-            _logItemsPanel.ItemsUpdatingScrollMode = ItemsUpdatingScrollMode.KeepItemsInView;
-            return;
-        }
-
         if (_logScrollViewer is null)
         {
             _logItemsPanel.ItemsUpdatingScrollMode = ItemsUpdatingScrollMode.KeepLastItemInView;
@@ -568,13 +561,54 @@ public sealed partial class MainPage : Page
             : ItemsUpdatingScrollMode.KeepItemsInView;
     }
 
+    private void OnDiagnosticsLatestClick(object sender, RoutedEventArgs e)
+    {
+        var items = ViewModel.Diagnostics.FilteredDiagnostics;
+        if (items.Count == 0)
+        {
+            ApplyScrollMode();
+            return;
+        }
+
+        var last = items[^1];
+        ViewModel.Diagnostics.SelectedEntry = last;
+        LogList.SelectedItem = last;
+        LogList.ScrollIntoView(last);
+        ApplyScrollMode();
+    }
+
     private void OnDiagnosticItemClick(object sender, ItemClickEventArgs e)
     {
         if (e.ClickedItem is DiagnosticEntry entry)
         {
             ViewModel.Diagnostics.SelectedEntry = entry;
             ViewModel.JumpToDiagnostic(entry);
+            if (ViewModel.SelectedHost is { } host)
+            {
+                ScheduleScrollChartCardIntoView(host);
+            }
         }
+    }
+
+    private static (string Version, string Author, string Company) GetAppIdentity()
+    {
+        var asm = typeof(App).Assembly;
+        var version = asm.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
+            ?? asm.GetName().Version?.ToString(3)
+            ?? "1.0.0";
+        var plus = version.IndexOf('+');
+        if (plus >= 0)
+        {
+            version = version[..plus];
+        }
+
+        var author = asm.GetCustomAttributes<AssemblyMetadataAttribute>()
+                .FirstOrDefault(a => string.Equals(a.Key, "Authors", StringComparison.OrdinalIgnoreCase))
+                ?.Value
+            ?? "Kyran McGlasson";
+        var company = asm.GetCustomAttribute<AssemblyCompanyAttribute>()?.Company
+            ?? "McGlasson Gowling Pty Ltd";
+        return (version, author, company);
     }
 
     private static T? FindDescendant<T>(DependencyObject root) where T : DependencyObject

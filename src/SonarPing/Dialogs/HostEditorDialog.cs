@@ -40,7 +40,7 @@ public static class HostEditorDialog
                 new ProbeOption(ProbeType.Ntp, "NTP — SNTP time query RTT"),
                 new ProbeOption(ProbeType.SnmpV2c, "SNMPv2c — UDP GET OID RTT"),
                 new ProbeOption(ProbeType.Http, "HTTP/S — Web TTFB & status"),
-                new ProbeOption(ProbeType.Grpc, "gRPC — Starlink Dishy / Health Check")
+                new ProbeOption(ProbeType.Grpc, "gRPC — Starlink Dishy PoP / Health Check")
             },
             DisplayMemberPath = nameof(ProbeOption.Label)
         };
@@ -224,8 +224,8 @@ public static class HostEditorDialog
             HorizontalAlignment = HorizontalAlignment.Stretch,
             ItemsSource = new[]
             {
-                new GrpcModeOption("StarlinkDishy", "Starlink Dishy (SpaceX get_status — PoP latency)"),
-                new GrpcModeOption("HealthCheck", "Standard gRPC Health Check (grpc.health.v1)")
+                new GrpcModeOption("StarlinkDishyPop", "Starlink Dishy PoP"),
+                new GrpcModeOption("HealthCheck", "gRPC Health Check (grpc.health.v1)")
             },
             DisplayMemberPath = nameof(GrpcModeOption.Label),
             SelectedIndex = string.Equals(model.GrpcMode, "HealthCheck", StringComparison.OrdinalIgnoreCase) ? 1 : 0
@@ -247,7 +247,7 @@ public static class HostEditorDialog
 
         var grpcUseTlsCheck = new CheckBox
         {
-            Content = "Use TLS (HTTPS) — leave unchecked for Starlink Dishy plaintext HTTP/2",
+            Content = "Use TLS (HTTPS) — leave unchecked for plaintext HTTP/2 (h2c)",
             IsChecked = model.GrpcUseTls == true
         };
 
@@ -364,12 +364,12 @@ public static class HostEditorDialog
             grpcUseTlsCheck.Visibility = isGrpc ? Visibility.Visible : Visibility.Collapsed;
             grpcIgnoreTlsCheck.Visibility = isGrpc && grpcUseTlsCheck.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
 
-            if (resetDefaultPort && isGrpc && !isEdit && string.IsNullOrWhiteSpace(addressBox.Text))
+            if (resetDefaultPort && isGrpc && !isGrpcHealth && !isEdit && string.IsNullOrWhiteSpace(addressBox.Text))
             {
                 addressBox.Text = "192.168.100.1";
                 if (string.IsNullOrWhiteSpace(displayNameBox.Text))
                 {
-                    displayNameBox.Text = "Starlink Dishy";
+                    displayNameBox.Text = "Starlink Dishy PoP";
                 }
             }
 
@@ -402,7 +402,8 @@ public static class HostEditorDialog
                 ProbeType.Dns => "DNS server IP (e.g. 1.1.1.1)",
                 ProbeType.Ntp => "NTP server (e.g. time.windows.com)",
                 ProbeType.SnmpV2c => "Device IP (e.g. 192.168.1.1)",
-                ProbeType.Grpc => "Starlink Dishy IP (default 192.168.100.1)",
+                ProbeType.Grpc when isGrpcHealth => "gRPC server host or IP",
+                ProbeType.Grpc => "Starlink Dishy PoP IP (default 192.168.100.1)",
                 _ => "Hostname or IP (e.g. 8.8.8.8)"
             };
         }

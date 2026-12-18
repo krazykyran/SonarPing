@@ -45,26 +45,18 @@ public sealed class HttpProbe : IProbe
 
         try
         {
-            using var handler = new SocketsHttpHandler
-            {
-                PooledConnectionLifetime = TimeSpan.Zero,
-                AllowAutoRedirect = true,
-                MaxAutomaticRedirections = 5,
-                ConnectTimeout = TimeSpan.FromMilliseconds(Math.Max(250, target.TimeoutMs))
-            };
-
-            if (target.HttpIgnoreTlsErrors == true)
-            {
-                handler.SslOptions.RemoteCertificateValidationCallback = (_, _, _, _) => true;
-            }
-
-            using var client = new HttpClient(handler)
-            {
-                Timeout = TimeSpan.FromMilliseconds(Math.Max(250, target.TimeoutMs))
-            };
+            // Share one handler per host so we do not churn sockets against light embedded GEMs
+            // (Dishy web UI on :80 is the same class of device as the gRPC API on :9200).
+            var ignoreTls = target.HttpIgnoreTlsErrors == true;
+            var connectTimeout = TimeSpan.FromMilliseconds(Math.Max(250, target.TimeoutMs));
+            var clientKey = $"http|{uri.Scheme}|{uri.Host}|{uri.Port}|tlsIgnore={ignoreTls}";
+            var client = ProbeHttpClientCache.GetOrCreate(
+                clientKey,
+                () => ProbeHttpClientCache.CreateHandler(connectTimeout, ignoreTls, http2Only: false));
 
             using var request = new HttpRequestMessage(method, uri);
             request.Headers.CacheControl = new CacheControlHeaderValue { NoCache = true, NoStore = true };
+            // HTTP/1.1: ask the server to close after the response so keep-alive slots are not held.
             request.Headers.ConnectionClose = true;
             request.Headers.UserAgent.ParseAdd("SonarPing/2.0");
 
@@ -73,6 +65,8 @@ public sealed class HttpProbe : IProbe
                 request,
                 HttpCompletionOption.ResponseHeadersRead,
                 timeoutCts.Token).ConfigureAwait(false);
+            // Drain leftover body (if any) so the connection can close cleanly under Connection: close.
+            await response.Content.CopyToAsync(Stream.Null, timeoutCts.Token).ConfigureAwait(false);
             sw.Stop();
 
             var code = (int)response.StatusCode;

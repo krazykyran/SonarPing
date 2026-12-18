@@ -910,16 +910,16 @@
                                     FontSize="12"
                                     PlaceholderText="Filter diagnostics..."
                                     Text="{x:Bind ViewModel.Diagnostics.DiagnosticSearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
-                                <ToggleButton
+                                <Button
                                     MinHeight="26"
                                     Padding="8,3"
-                                    IsChecked="{x:Bind ViewModel.Diagnostics.IsPaused, Mode=TwoWay}"
-                                    ToolTipService.ToolTip="Pause auto-scroll while reading">
+                                    Click="OnDiagnosticsLatestClick"
+                                    ToolTipService.ToolTip="Scroll to latest and resume auto-follow">
                                     <StackPanel Orientation="Horizontal" Spacing="5">
-                                        <FontIcon FontSize="12" Glyph="&#xE769;" />
-                                        <TextBlock FontSize="12" Text="{x:Bind ViewModel.Diagnostics.PauseLabel, Mode=OneWay}" />
+                                        <FontIcon FontSize="12" Glyph="&#xE74B;" />
+                                        <TextBlock FontSize="12" Text="Latest" />
                                     </StackPanel>
-                                </ToggleButton>
+                                </Button>
                                 <Button
                                     Padding="8,4"
                                     Command="{x:Bind ViewModel.Diagnostics.CopySelectedCommand}"
