@@ -589,6 +589,9 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     public void RequestExit() => _tray.RequestExit();
 
+    /// <summary>Used by single-instance activation when a second launch is attempted.</summary>
+    public void BringToForeground() => _tray.ShowWindow();
+
     [RelayCommand]
     private async Task ToggleMonitoringAsync()
     {

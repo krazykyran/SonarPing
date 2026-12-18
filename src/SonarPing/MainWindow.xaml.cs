@@ -47,7 +47,7 @@ public sealed partial class MainWindow : Window
     {
         _placement?.Dispose();
         _placement = new WindowPlacementTracker(this, settings);
-        _placement.Restore();
+        // Restore runs on first Activated so WinUI does not overwrite it with the default place.
     }
 
     public void NavigateToMain(MainViewModel viewModel)
