@@ -271,19 +271,19 @@
 
                 <!-- TOOLS -->
                 <MenuBarItem Title="Tools">
-                    <MenuFlyoutItem
-                        Text="{x:Bind ViewModel.StartStopLabel, Mode=OneWay}"
-                        Command="{x:Bind ViewModel.ToggleMonitoringCommand}">
+                    <MenuFlyoutItem Text="Scan for hosts…" Click="OnScanForHostsClick">
                         <MenuFlyoutItem.Icon>
-                            <FontIcon Glyph="{x:Bind ViewModel.StartStopGlyph, Mode=OneWay}" />
+                            <FontIcon Glyph="&#xE721;" />
                         </MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
 
                     <MenuFlyoutSeparator />
 
-                    <MenuFlyoutItem Text="Scan for hosts…" Click="OnScanForHostsClick">
+                    <MenuFlyoutItem
+                        Text="{x:Bind ViewModel.StartStopLabel, Mode=OneWay}"
+                        Command="{x:Bind ViewModel.ToggleMonitoringCommand}">
                         <MenuFlyoutItem.Icon>
-                            <FontIcon Glyph="&#xE721;" />
+                            <FontIcon Glyph="{x:Bind ViewModel.StartStopGlyph, Mode=OneWay}" />
                         </MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
 

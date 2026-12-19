@@ -39,6 +39,7 @@ public sealed class SubnetScanWindow : Window
     private readonly Grid _headerGrid;
     private readonly StackPanel _resultsPanel;
     private readonly ScrollViewer _bodyScroll;
+    private readonly Border _gridCard;
     private bool _buildingUi;
 
     public SubnetScanWindow(SubnetScanViewModel viewModel, MainViewModel main, Window? owner)
@@ -134,11 +135,9 @@ public sealed class SubnetScanWindow : Window
         gridInner.Children.Add(_headerGrid);
         gridInner.Children.Add(_bodyScroll);
 
-        var gridCard = new Border
+        _gridCard = new Border
         {
             Margin = new Thickness(16, 4, 16, 8),
-            Background = (Brush)Application.Current.Resources["CardBackgroundFillColorDefaultBrush"],
-            BorderBrush = (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"],
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(8),
             Child = new ScrollViewer
@@ -173,18 +172,18 @@ public sealed class SubnetScanWindow : Window
         Grid.SetRow(_titleBar, 0);
         Grid.SetRow(commandRow, 1);
         Grid.SetRow(statusStripBorder, 2);
-        Grid.SetRow(gridCard, 3);
+        Grid.SetRow(_gridCard, 3);
         Grid.SetRow(footer, 4);
         _root.Children.Add(_titleBar);
         _root.Children.Add(commandRow);
         _root.Children.Add(statusStripBorder);
-        _root.Children.Add(gridCard);
+        _root.Children.Add(_gridCard);
         _root.Children.Add(footer);
         Content = _root;
 
         ApplyTheme(_main.AppTheme);
         _main.ThemeRequested += OnThemeRequested;
-        _root.ActualThemeChanged += (_, _) => ApplyCaptionButtonColors();
+        _root.ActualThemeChanged += (_, _) => RefreshThemeChrome();
         Activated += OnActivated;
 
         _vm.ConfirmAsync = ShowConfirmAsync;
@@ -250,9 +249,7 @@ public sealed class SubnetScanWindow : Window
             "Dark" => ElementTheme.Dark,
             _ => ElementTheme.Default
         };
-        ApplyCaptionButtonColors();
-        RefreshFooterChrome();
-        BuildHeaderRow();
+        RefreshThemeChrome();
     }
 
     private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -303,6 +300,20 @@ public sealed class SubnetScanWindow : Window
         }
     }
 
+    private void RefreshThemeChrome()
+    {
+        _gridCard.Background = ThemeBrush(
+            "CardBackgroundFillColorDefaultBrush",
+            IsDarkTheme() ? Color.FromArgb(13, 255, 255, 255) : Color.FromArgb(179, 255, 255, 255));
+        _gridCard.BorderBrush = ThemeBrush(
+            "CardStrokeColorDefaultBrush",
+            IsDarkTheme() ? Color.FromArgb(25, 255, 255, 255) : Color.FromArgb(15, 0, 0, 0));
+        RefreshFooterChrome();
+        BuildHeaderRow();
+        RebuildResults();
+        ApplyCaptionButtonColors();
+    }
+
     private void RefreshFooterChrome()
     {
         _footerHint.Foreground = ThemeBrush("TextFillColorSecondaryBrush", Color.FromArgb(255, 96, 96, 96));
@@ -318,8 +329,12 @@ public sealed class SubnetScanWindow : Window
     private void BuildHeaderRow()
     {
         _headerGrid.Children.Clear();
-        _headerGrid.Background = ThemeBrush("CardBackgroundFillColorSecondaryBrush", Color.FromArgb(20, 0, 0, 0));
-        _headerGrid.BorderBrush = ThemeBrush("DividerStrokeColorDefaultBrush", Color.FromArgb(40, 0, 0, 0));
+        _headerGrid.Background = ThemeBrush(
+            "CardBackgroundFillColorSecondaryBrush",
+            IsDarkTheme() ? Color.FromArgb(20, 255, 255, 255) : Color.FromArgb(20, 0, 0, 0));
+        _headerGrid.BorderBrush = ThemeBrush(
+            "DividerStrokeColorDefaultBrush",
+            IsDarkTheme() ? Color.FromArgb(40, 255, 255, 255) : Color.FromArgb(40, 0, 0, 0));
         _headerGrid.BorderThickness = new Thickness(0, 0, 0, 1);
         AddHeaderCell(_headerGrid, 0, "IP");
         var col = 1;
@@ -346,12 +361,16 @@ public sealed class SubnetScanWindow : Window
     {
         var grid = CreateRowGrid();
         grid.Background = index % 2 == 1
-            ? ThemeBrush("SubtleFillColorTertiaryBrush", Color.FromArgb(12, 0, 0, 0))
+            ? ThemeBrush(
+                "SubtleFillColorTertiaryBrush",
+                IsDarkTheme() ? Color.FromArgb(12, 255, 255, 255) : Color.FromArgb(12, 0, 0, 0))
             : new SolidColorBrush(Color.FromArgb(0, 0, 0, 0));
 
         if (row.IsKnownHost)
         {
-            grid.Background = ThemeBrush("SubtleFillColorSecondaryBrush", Color.FromArgb(18, 0, 0, 0));
+            grid.Background = ThemeBrush(
+                "SubtleFillColorSecondaryBrush",
+                IsDarkTheme() ? Color.FromArgb(18, 255, 255, 255) : Color.FromArgb(18, 0, 0, 0));
         }
 
         var ipPanel = new StackPanel
@@ -375,6 +394,9 @@ public sealed class SubnetScanWindow : Window
             FontFamily = new FontFamily(MonoFont),
             FontSize = 12,
             VerticalAlignment = VerticalAlignment.Center,
+            Foreground = ThemeBrush(
+                "TextFillColorPrimaryBrush",
+                IsDarkTheme() ? Color.FromArgb(255, 255, 255, 255) : Color.FromArgb(255, 0, 0, 0)),
             RenderTransform = new TranslateTransform { Y = 1 }
         };
         ipPanel.Children.Add(star);
@@ -570,14 +592,88 @@ public sealed class SubnetScanWindow : Window
         return result == ContentDialogResult.Primary;
     }
 
+    private bool IsDarkTheme()
+    {
+        if (_root.RequestedTheme == ElementTheme.Dark)
+        {
+            return true;
+        }
+
+        if (_root.RequestedTheme == ElementTheme.Light)
+        {
+            return false;
+        }
+
+        if (_root.ActualTheme == ElementTheme.Dark)
+        {
+            return true;
+        }
+
+        if (_root.ActualTheme == ElementTheme.Light)
+        {
+            return false;
+        }
+
+        return Application.Current.RequestedTheme == ApplicationTheme.Dark;
+    }
+
     private Brush ThemeBrush(string key, Color fallback)
     {
-        if (Application.Current.Resources.TryGetValue(key, out var value) && value is Brush brush)
+        if (IsDarkTheme())
         {
-            return brush;
+            if (TryGetThemeBrush(Application.Current.Resources, "Dark", key, out var darkBrush))
+            {
+                return darkBrush;
+            }
+        }
+        else if (TryGetThemeBrush(Application.Current.Resources, "Light", key, out var lightBrush)
+                 || TryGetThemeBrush(Application.Current.Resources, "Default", key, out lightBrush))
+        {
+            return lightBrush;
         }
 
         return new SolidColorBrush(fallback);
+    }
+
+    private static bool TryGetThemeBrush(ResourceDictionary dictionary, string themeName, string key, out Brush brush)
+    {
+        if (dictionary.ThemeDictionaries.TryGetValue(themeName, out var themeObj)
+            && themeObj is ResourceDictionary themeDict
+            && TryGetBrushFromDictionary(themeDict, key, out brush))
+        {
+            return true;
+        }
+
+        foreach (var merged in dictionary.MergedDictionaries)
+        {
+            if (TryGetThemeBrush(merged, themeName, key, out brush))
+            {
+                return true;
+            }
+        }
+
+        brush = null!;
+        return false;
+    }
+
+    private static bool TryGetBrushFromDictionary(ResourceDictionary dictionary, string key, out Brush brush)
+    {
+        if (dictionary.TryGetValue(key, out var value) && value is Brush directBrush)
+        {
+            brush = directBrush;
+            return true;
+        }
+
+        foreach (var merged in dictionary.MergedDictionaries)
+        {
+            if (TryGetBrushFromDictionary(merged, key, out brush))
+            {
+                return true;
+            }
+        }
+
+        brush = null!;
+        return false;
     }
 
     private void AttachOwner(Window owner)
@@ -605,9 +701,7 @@ public sealed class SubnetScanWindow : Window
             return;
         }
 
-        var isDark = _root.ActualTheme == ElementTheme.Dark
-            || (_root.ActualTheme == ElementTheme.Default
-                && Application.Current.RequestedTheme == ApplicationTheme.Dark);
+        var isDark = IsDarkTheme();
         titleBar.ButtonBackgroundColor = Colors.Transparent;
         titleBar.ButtonInactiveBackgroundColor = Colors.Transparent;
         if (isDark)
@@ -677,9 +771,7 @@ internal sealed class ScanHoverCell : Grid
         }
 
         _hovering = true;
-        var dark = ActualTheme == ElementTheme.Dark
-            || (ActualTheme == ElementTheme.Default && Application.Current.RequestedTheme == ApplicationTheme.Dark);
-        Background = dark ? HoverBrushDark : HoverBrushLight;
+        Background = ActualTheme == ElementTheme.Dark ? HoverBrushDark : HoverBrushLight;
     }
 
     private void OnPointerExited(object sender, PointerRoutedEventArgs e)

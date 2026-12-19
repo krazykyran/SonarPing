@@ -2,7 +2,7 @@
 
 WinUI 3 multi-host network monitoring workbench for Windows. Probe many targets concurrently (ICMP, TCP, SSH, Telnet, DNS, NTP, SNMPv2c, HTTP/S, gRPC), chart RTT on a synchronized timeline, scan a subnet for live hosts, and keep a signal-only diagnostics log — all backed by a local SQLite profile.
 
-**Version 1.1.0** · Kyran McGlasson · McGlasson Gowling Pty Ltd
+**Version 1.1.1** · Kyran McGlasson · McGlasson Gowling Pty Ltd
 
 ## Features
 

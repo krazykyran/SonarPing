@@ -639,7 +639,7 @@ public sealed partial class MainPage : Page
         var asm = typeof(App).Assembly;
         var version = asm.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
             ?? asm.GetName().Version?.ToString(3)
-            ?? "1.1.0";
+            ?? "1.1.1";
         var plus = version.IndexOf('+');
         if (plus >= 0)
         {
