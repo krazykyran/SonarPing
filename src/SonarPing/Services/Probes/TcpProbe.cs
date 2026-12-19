@@ -5,13 +5,28 @@ using SonarPing.Models;
 
 namespace SonarPing.Services.Probes;
 
+/// <summary>
+/// TCP connect RTT probe. Also used for SSH and Telnet (same engine, distinct <see cref="ProbeType"/>).
+/// </summary>
 public sealed class TcpProbe : IProbe
 {
-    public ProbeType Type => ProbeType.Tcp;
+    public TcpProbe(ProbeType type = ProbeType.Tcp)
+    {
+        if (!ProbeTypeInfo.UsesTcpConnect(type))
+        {
+            throw new ArgumentOutOfRangeException(nameof(type), type, "TcpProbe only supports Tcp/Ssh/Telnet.");
+        }
+
+        Type = type;
+    }
+
+    public ProbeType Type { get; }
 
     public async Task<ProbeResult> ExecuteAsync(HostConfig target, CancellationToken cancellationToken)
     {
-        var port = target.EffectivePort > 0 ? target.EffectivePort : 443;
+        var defaultPort = ProbeTypeInfo.GetDefaultPort(Type) ?? 443;
+        var port = target.EffectivePort > 0 ? target.EffectivePort : defaultPort;
+        var label = ProbeTypeInfo.GetDisplayName(Type);
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeoutCts.CancelAfter(Math.Max(250, target.TimeoutMs));
 
@@ -57,7 +72,7 @@ public sealed class TcpProbe : IProbe
                 Success = true,
                 RttMs = rtt,
                 ResolvedIp = ipText,
-                StatusText = $"TCP {ipText}:{port} connected: time={rtt}ms"
+                StatusText = $"{label} {ipText}:{port} connected: time={rtt}ms"
             };
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
@@ -67,7 +82,7 @@ public sealed class TcpProbe : IProbe
                 TimestampUtc = DateTimeOffset.UtcNow,
                 Success = false,
                 ResolvedIp = ipText,
-                StatusText = $"TCP {ipText}:{port} timed out."
+                StatusText = $"{label} {ipText}:{port} timed out."
             };
         }
         catch (Exception ex)
@@ -77,7 +92,7 @@ public sealed class TcpProbe : IProbe
                 TimestampUtc = DateTimeOffset.UtcNow,
                 Success = false,
                 ResolvedIp = ipText,
-                StatusText = $"TCP {ipText}:{port} failed: {ex.GetBaseException().Message}"
+                StatusText = $"{label} {ipText}:{port} failed: {ex.GetBaseException().Message}"
             };
         }
     }

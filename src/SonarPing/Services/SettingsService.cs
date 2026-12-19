@@ -128,6 +128,20 @@ public sealed class SettingsService
 
         try
         {
+            var map = _db.GetAllSettings();
+            var existingHosts = _hosts.GetAll();
+            var alreadyOnKvProfile = map.ContainsKey(ProfileSchemaKey) || map.ContainsKey("AppTheme");
+
+            // Older EXEs (pre hosts-table) may rewrite a stale AppSettings blob with a
+            // default/single host. Never let that wipe a populated hosts table.
+            if (alreadyOnKvProfile || existingHosts.Count > 0)
+            {
+                _db.DeleteSetting(LegacyBlobKey);
+                Debug.WriteLine(
+                    "Discarded stale AppSettings blob; keeping existing settings KV / hosts table.");
+                return;
+            }
+
             var loaded = JsonSerializer.Deserialize(json, AppJsonContext.Default.AppSettings);
             if (loaded is null)
             {

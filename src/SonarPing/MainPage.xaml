@@ -281,6 +281,14 @@
 
                     <MenuFlyoutSeparator />
 
+                    <MenuFlyoutItem Text="Scan for hosts…" Click="OnScanForHostsClick">
+                        <MenuFlyoutItem.Icon>
+                            <FontIcon Glyph="&#xE721;" />
+                        </MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
+
+                    <MenuFlyoutSeparator />
+
                     <MenuFlyoutItem Text="Simulate Loss (+5)" Command="{x:Bind ViewModel.SimulateLossOnSelectedCommand}">
                         <MenuFlyoutItem.Icon>
                             <FontIcon Glyph="&#xEA39;" />
@@ -376,6 +384,13 @@
                         AutomationProperties.Name="{x:Bind ViewModel.StartStopLabel, Mode=OneWay}"
                         ToolTipService.ToolTip="Toggle start all / stop all monitoring">
                         <FontIcon FontSize="14" Glyph="&#xE768;" />
+                    </Button>
+
+                    <Button
+                        Style="{StaticResource ToolbarButtonStyle}"
+                        Click="OnScanForHostsClick"
+                        ToolTipService.ToolTip="Scan for hosts on a subnet">
+                        <FontIcon FontSize="14" Glyph="&#xE721;" />
                     </Button>
                 </StackPanel>
 

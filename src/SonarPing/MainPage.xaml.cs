@@ -9,6 +9,7 @@ using Microsoft.UI.Xaml.Navigation;
 using SonarPing.Dialogs;
 using SonarPing.Models;
 using SonarPing.ViewModels;
+using SonarPing.Views;
 
 namespace SonarPing;
 
@@ -19,6 +20,7 @@ public sealed partial class MainPage : Page
     private DispatcherQueueTimer? _hostScrollTimer;
     private HostViewModel? _pendingScrollHost;
     private DateTime _suppressHostClickUntilUtc;
+    private SubnetScanWindow? _scanWindow;
 
     public MainViewModel ViewModel { get; private set; } = null!;
 
@@ -268,6 +270,29 @@ public sealed partial class MainPage : Page
         {
             await ViewModel.AddHostAsync(created);
         }
+    }
+
+    private void OnScanForHostsClick(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel is null)
+        {
+            return;
+        }
+
+        if (_scanWindow is not null)
+        {
+            _scanWindow.Activate();
+            return;
+        }
+
+        var scanVm = new SubnetScanViewModel(
+            () => ViewModel.Hosts.Select(h => h.Config).ToList(),
+            async cfg => await ViewModel.AddHostAsync(cfg),
+            ViewModel.CurrentSettings);
+
+        _scanWindow = new SubnetScanWindow(scanVm);
+        _scanWindow.Closed += (_, _) => _scanWindow = null;
+        _scanWindow.Activate();
     }
 
     private async void OnEditSelectedHostClick(object sender, RoutedEventArgs e)
