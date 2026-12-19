@@ -144,6 +144,28 @@ public sealed class SampleRepository
         });
     }
 
+    public int CountForHost(string hostId)
+    {
+        return _db.Run(connection =>
+        {
+            using var cmd = connection.CreateCommand();
+            cmd.CommandText = "SELECT COUNT(*) FROM ping_samples WHERE host_id = $hostId;";
+            cmd.Parameters.AddWithValue("$hostId", hostId);
+            return Convert.ToInt32(cmd.ExecuteScalar() ?? 0);
+        });
+    }
+
+    public int DeleteForHost(string hostId)
+    {
+        return _db.Run(connection =>
+        {
+            using var cmd = connection.CreateCommand();
+            cmd.CommandText = "DELETE FROM ping_samples WHERE host_id = $hostId;";
+            cmd.Parameters.AddWithValue("$hostId", hostId);
+            return cmd.ExecuteNonQuery();
+        });
+    }
+
     /// <summary>
     /// Links any Stage 1 samples that have an empty host_id to the migrated initial host.
     /// </summary>

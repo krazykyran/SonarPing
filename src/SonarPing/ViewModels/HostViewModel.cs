@@ -68,7 +68,8 @@ public sealed partial class HostViewModel : ObservableObject
             var name = ProbeTypeInfo.GetDisplayName(ProbeType);
             return ProbeType switch
             {
-                ProbeType.Tcp or ProbeType.Dns or ProbeType.Ntp or ProbeType.SnmpV2c or ProbeType.Grpc
+                ProbeType.Tcp or ProbeType.Ssh or ProbeType.Telnet
+                    or ProbeType.Dns or ProbeType.Ntp or ProbeType.SnmpV2c or ProbeType.Grpc
                     when Config.EffectivePort > 0 => $"{name}:{Config.EffectivePort}",
                 _ => name
             };

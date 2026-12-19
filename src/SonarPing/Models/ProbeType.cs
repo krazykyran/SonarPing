@@ -8,7 +8,9 @@ public enum ProbeType
     Ntp,
     SnmpV2c,
     Http,
-    Grpc
+    Grpc,
+    Ssh,
+    Telnet
 }
 
 public static class ProbeTypeInfo
@@ -22,6 +24,8 @@ public static class ProbeTypeInfo
         ProbeType.SnmpV2c => "SNMPv2c",
         ProbeType.Http => "HTTP/S",
         ProbeType.Grpc => "gRPC",
+        ProbeType.Ssh => "SSH",
+        ProbeType.Telnet => "Telnet",
         _ => type.ToString()
     };
 
@@ -35,6 +39,8 @@ public static class ProbeTypeInfo
         ProbeType.SnmpV2c => "\uE9D9",  // Telemetry / Diagnostic
         ProbeType.Http => "\uE774",     // Globe / Web
         ProbeType.Grpc => "\uE958",     // Satellite / Streaming RPC
+        ProbeType.Ssh => "\uE8D7",      // Permissions / Key-ish
+        ProbeType.Telnet => "\uE756",   // Command prompt
         _ => "\uE968"
     };
 
@@ -45,6 +51,11 @@ public static class ProbeTypeInfo
         ProbeType.Ntp => 123,
         ProbeType.SnmpV2c => 161,
         ProbeType.Grpc => 9200,         // Starlink Dishy default gRPC port
+        ProbeType.Ssh => 22,
+        ProbeType.Telnet => 23,
         _ => null
     };
+
+    public static bool UsesTcpConnect(ProbeType type) =>
+        type is ProbeType.Tcp or ProbeType.Ssh or ProbeType.Telnet;
 }

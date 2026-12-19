@@ -181,6 +181,8 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         StartAllMonitoring();
     }
 
+    public Window? OwnerWindow => _window;
+
     public void AttachWindow(Window window)
     {
         _window = window;
@@ -495,6 +497,9 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         RefreshStatusMetrics();
     }
 
+    public (int Samples, int Diagnostics) CountHostData(HostViewModel hostVm) =>
+        (_samples.CountForHost(hostVm.IdString), _diagnosticsRepo.CountForHost(hostVm.IdString));
+
     public async Task RemoveHostAsync(HostViewModel hostVm)
     {
         await _coordinator.RemoveHostAsync(hostVm.Id);
@@ -514,12 +519,14 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         OnPropertyChanged(nameof(HostCount));
         MarkDirtyAndSaveSettings();
 
+        var samplesDeleted = _samples.DeleteForHost(hostVm.IdString);
+        var diagnosticsDeleted = _diagnosticsRepo.DeleteForHost(hostVm.IdString);
+        Diagnostics.RemoveForHost(hostVm.IdString);
+
         DiagnosticsSink.Add(
             DiagnosticSeverity.Info,
-            hostVm.DisplayName,
-            "Host removed",
-            DiagnosticKind.System,
-            hostVm.IdString);
+            "App",
+            $"Host removed: {hostVm.DisplayName} ({samplesDeleted} samples, {diagnosticsDeleted} diagnostics purged)");
 
         RefreshStatusMetrics();
     }

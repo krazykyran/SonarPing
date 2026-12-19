@@ -40,11 +40,13 @@ public static class HostEditorDialog
                 new ProbeOption(ProbeType.Ntp, "NTP — SNTP time query RTT"),
                 new ProbeOption(ProbeType.SnmpV2c, "SNMPv2c — UDP GET OID RTT"),
                 new ProbeOption(ProbeType.Http, "HTTP/S — Web TTFB & status"),
-                new ProbeOption(ProbeType.Grpc, "gRPC — Starlink Dishy PoP / Health Check")
+                new ProbeOption(ProbeType.Grpc, "gRPC — Starlink Dishy PoP / Health Check"),
+                new ProbeOption(ProbeType.Ssh, "SSH — TCP connect port 22"),
+                new ProbeOption(ProbeType.Telnet, "Telnet — TCP connect port 23")
             },
             DisplayMemberPath = nameof(ProbeOption.Label)
         };
-        probeCombo.SelectedIndex = (int)model.ProbeType;
+        probeCombo.SelectedItem = ((ProbeOption[])probeCombo.ItemsSource).First(o => o.Type == model.ProbeType);
 
         var addressBox = new TextBox
         {
@@ -338,7 +340,8 @@ public static class HostEditorDialog
         void UpdateVisibility(bool resetDefaultPort)
         {
             var selectedType = ((ProbeOption)probeCombo.SelectedItem).Type;
-            var needsPort = selectedType is ProbeType.Tcp or ProbeType.Dns or ProbeType.Ntp or ProbeType.SnmpV2c or ProbeType.Grpc;
+            var needsPort = selectedType is ProbeType.Tcp or ProbeType.Ssh or ProbeType.Telnet
+                or ProbeType.Dns or ProbeType.Ntp or ProbeType.SnmpV2c or ProbeType.Grpc;
             portBox.Visibility = needsPort ? Visibility.Visible : Visibility.Collapsed;
             if (resetDefaultPort && needsPort)
             {
@@ -479,7 +482,8 @@ public static class HostEditorDialog
         model.ProbeType = chosenType;
         model.Address = addr;
         model.DisplayName = display;
-        model.Port = chosenType is ProbeType.Tcp or ProbeType.Dns or ProbeType.Ntp or ProbeType.SnmpV2c or ProbeType.Grpc
+        model.Port = chosenType is ProbeType.Tcp or ProbeType.Ssh or ProbeType.Telnet
+            or ProbeType.Dns or ProbeType.Ntp or ProbeType.SnmpV2c or ProbeType.Grpc
             ? (int)Math.Clamp(double.IsNaN(portBox.Value) ? (ProbeTypeInfo.GetDefaultPort(chosenType) ?? 443) : portBox.Value, 1, 65535)
             : null;
         model.QueryName = chosenType == ProbeType.Dns

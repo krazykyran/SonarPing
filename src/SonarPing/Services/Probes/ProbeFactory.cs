@@ -11,12 +11,14 @@ public sealed class ProbeFactory
         IProbe[] all =
         [
             new IcmpProbe(),
-            new TcpProbe(),
+            new TcpProbe(ProbeType.Tcp),
             new DnsProbe(),
             new NtpProbe(),
             new SnmpV2cProbe(),
             new HttpProbe(),
-            new GrpcProbe()
+            new GrpcProbe(),
+            new TcpProbe(ProbeType.Ssh),
+            new TcpProbe(ProbeType.Telnet)
         ];
         _probes = all.ToDictionary(p => p.Type);
     }
