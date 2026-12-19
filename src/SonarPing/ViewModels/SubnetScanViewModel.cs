@@ -18,7 +18,7 @@ public sealed partial class ScanCellViewModel : ObservableObject
         Success = result.Success;
         RttMs = result.RttMs;
         Display = result.Success
-            ? (result.RttMs is long ms ? $"● {ms}ms" : "●")
+            ? (result.RttMs is long ms ? $"{ms}ms" : "")
             : "—";
     }
 }
@@ -223,7 +223,7 @@ public sealed partial class SubnetScanViewModel : ObservableObject
 
         var progress = new Progress<SubnetScanProgress>(p =>
         {
-            ProgressText = $"{p.CompletedHosts} / {p.TotalHosts} · {p.Phase} · {p.Message}";
+            ProgressText = FormatStatusStrip(p);
             StatusText = p.Message;
         });
 
@@ -360,6 +360,32 @@ public sealed partial class SubnetScanViewModel : ObservableObject
     public void CancelIfNeeded()
     {
         _scanCts?.Cancel();
+    }
+
+    private string FormatStatusStrip(SubnetScanProgress p)
+    {
+        var phase = p.Phase switch
+        {
+            SubnetScanPhase.Broadcast => "Broadcast",
+            SubnetScanPhase.Priority => "Priority",
+            SubnetScanPhase.Sweep => "Sweep",
+            SubnetScanPhase.Done => "Done",
+            SubnetScanPhase.Stopped => "Stopped",
+            _ => p.Phase.ToString()
+        };
+
+        var parts = new List<string> { phase, $"{p.CompletedHosts} / {p.TotalHosts}" };
+        if (!string.IsNullOrWhiteSpace(p.ElapsedText))
+        {
+            parts.Add(p.ElapsedText);
+        }
+
+        if (!string.IsNullOrWhiteSpace(ModeText))
+        {
+            parts.Add(ModeText);
+        }
+
+        return string.Join("  ·  ", parts);
     }
 
     private static bool TryExtractIp(string address, out string ip)

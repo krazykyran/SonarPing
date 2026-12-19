@@ -35,6 +35,7 @@ public sealed class SubnetScanProgress
     public int TotalHosts { get; init; }
     public string Message { get; init; } = string.Empty;
     public int ResponderCount { get; init; }
+    public string ElapsedText { get; init; } = string.Empty;
 }
 
 public sealed class SubnetScanService
@@ -78,7 +79,8 @@ public sealed class SubnetScanService
                 CompletedHosts = Volatile.Read(ref completed),
                 TotalHosts = total,
                 Message = message,
-                ResponderCount = responders.Count
+                ResponderCount = responders.Count,
+                ElapsedText = FormatElapsed(sw)
             });
 
         void NoteSuccess(IPAddress ip)
@@ -168,7 +170,11 @@ public sealed class SubnetScanService
                     includeIcmp: false,
                     icmp,
                     gate,
-                    () => Interlocked.Increment(ref completed),
+                    () =>
+                    {
+                        Interlocked.Increment(ref completed);
+                        Report(SubnetScanPhase.Priority, "Probing broadcast responders…");
+                    },
                     NoteSuccess,
                     cellProgress,
                     cancellationToken).ConfigureAwait(false);
@@ -186,7 +192,11 @@ public sealed class SubnetScanService
                 includeIcmp: true,
                 icmp,
                 gate,
-                () => Interlocked.Increment(ref completed),
+                () =>
+                {
+                    Interlocked.Increment(ref completed);
+                    Report(SubnetScanPhase.Sweep, "Scanning remaining addresses…");
+                },
                 NoteSuccess,
                 cellProgress,
                 cancellationToken).ConfigureAwait(false);

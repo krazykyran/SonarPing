@@ -290,7 +290,7 @@ public sealed partial class MainPage : Page
             async cfg => await ViewModel.AddHostAsync(cfg),
             ViewModel.CurrentSettings);
 
-        _scanWindow = new SubnetScanWindow(scanVm);
+        _scanWindow = new SubnetScanWindow(scanVm, ViewModel, ViewModel.OwnerWindow);
         _scanWindow.Closed += (_, _) => _scanWindow = null;
         _scanWindow.Activate();
     }

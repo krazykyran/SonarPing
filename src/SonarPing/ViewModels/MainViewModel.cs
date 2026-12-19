@@ -181,6 +181,8 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         StartAllMonitoring();
     }
 
+    public Window? OwnerWindow => _window;
+
     public void AttachWindow(Window window)
     {
         _window = window;
