@@ -378,19 +378,19 @@
                     <Rectangle Width="1" Height="18" Margin="4,0" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
 
                     <Button
+                        Style="{StaticResource ToolbarButtonStyle}"
+                        Click="OnScanForHostsClick"
+                        ToolTipService.ToolTip="Scan for hosts on a subnet">
+                        <FontIcon FontSize="14" Glyph="&#xE721;" />
+                    </Button>
+
+                    <Button
                         x:Name="StartStopButton"
                         Style="{StaticResource StartStopStoppedButtonStyle}"
                         Command="{x:Bind ViewModel.ToggleMonitoringCommand}"
                         AutomationProperties.Name="{x:Bind ViewModel.StartStopLabel, Mode=OneWay}"
                         ToolTipService.ToolTip="Toggle start all / stop all monitoring">
                         <FontIcon FontSize="14" Glyph="&#xE768;" />
-                    </Button>
-
-                    <Button
-                        Style="{StaticResource ToolbarButtonStyle}"
-                        Click="OnScanForHostsClick"
-                        ToolTipService.ToolTip="Scan for hosts on a subnet">
-                        <FontIcon FontSize="14" Glyph="&#xE721;" />
                     </Button>
                 </StackPanel>
 

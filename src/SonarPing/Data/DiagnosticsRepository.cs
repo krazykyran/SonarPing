@@ -102,6 +102,28 @@ public sealed class DiagnosticsRepository
         });
     }
 
+    public int CountForHost(string hostId)
+    {
+        return _db.Run(connection =>
+        {
+            using var cmd = connection.CreateCommand();
+            cmd.CommandText = "SELECT COUNT(*) FROM diagnostics WHERE host_id = $hostId;";
+            cmd.Parameters.AddWithValue("$hostId", hostId);
+            return Convert.ToInt32(cmd.ExecuteScalar() ?? 0);
+        });
+    }
+
+    public int DeleteForHost(string hostId)
+    {
+        return _db.Run(connection =>
+        {
+            using var cmd = connection.CreateCommand();
+            cmd.CommandText = "DELETE FROM diagnostics WHERE host_id = $hostId;";
+            cmd.Parameters.AddWithValue("$hostId", hostId);
+            return cmd.ExecuteNonQuery();
+        });
+    }
+
     private static DiagnosticEntry ReadEntry(SqliteDataReader reader)
     {
         var sevStr = reader.GetString(2);

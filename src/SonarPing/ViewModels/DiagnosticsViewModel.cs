@@ -166,6 +166,24 @@ public sealed partial class DiagnosticsViewModel : ObservableObject, IDiagnostic
     partial void OnShowErrorDiagnosticsChanged(bool value) => RefreshDiagnosticsView();
     partial void OnDiagnosticSearchTextChanged(string value) => RefreshDiagnosticsView();
 
+    public void RemoveForHost(string hostId)
+    {
+        for (var i = Diagnostics.Count - 1; i >= 0; i--)
+        {
+            if (string.Equals(Diagnostics[i].HostId, hostId, StringComparison.OrdinalIgnoreCase))
+            {
+                if (SelectedEntry == Diagnostics[i])
+                {
+                    SelectedEntry = null;
+                }
+
+                Diagnostics.RemoveAt(i);
+            }
+        }
+
+        RefreshDiagnosticsView();
+    }
+
     [RelayCommand]
     private void Clear()
     {

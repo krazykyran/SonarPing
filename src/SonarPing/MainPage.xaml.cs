@@ -452,7 +452,26 @@ public sealed partial class MainPage : Page
 
     private async void OnContextRemoveHostClick(object sender, RoutedEventArgs e)
     {
-        if (ViewModel is null || sender is not FrameworkElement { Tag: HostViewModel host })
+        if (ViewModel is null || XamlRoot is null || sender is not FrameworkElement { Tag: HostViewModel host })
+        {
+            return;
+        }
+
+        var (samples, diagnostics) = ViewModel.CountHostData(host);
+        var dialog = new ContentDialog
+        {
+            Title = "Remove host",
+            Content =
+                $"Remove {host.DisplayName}?\n\n" +
+                $"This also permanently deletes stored ping samples ({samples:N0}) and diagnostics ({diagnostics:N0}) for this host.",
+            PrimaryButtonText = "Remove",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Close,
+            XamlRoot = XamlRoot
+        };
+
+        var result = await dialog.ShowAsync();
+        if (result != ContentDialogResult.Primary)
         {
             return;
         }
@@ -512,7 +531,7 @@ public sealed partial class MainPage : Page
         });
         content.Children.Add(new TextBlock
         {
-            Text = "Multi-host, multi-protocol network monitoring workbench (ICMP, TCP, DNS, NTP, SNMPv2c, HTTP/S, gRPC) built with WinUI 3, ScottPlot 5, and SQLite.",
+            Text = "Multi-host, multi-protocol network monitoring workbench (ICMP, TCP, SSH, Telnet, DNS, NTP, SNMPv2c, HTTP/S, gRPC) with subnet host scan, built with WinUI 3, ScottPlot 5, and SQLite.",
             TextWrapping = TextWrapping.Wrap
         });
         content.Children.Add(new TextBlock
@@ -620,7 +639,7 @@ public sealed partial class MainPage : Page
         var asm = typeof(App).Assembly;
         var version = asm.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
             ?? asm.GetName().Version?.ToString(3)
-            ?? "1.0.0";
+            ?? "1.1.0";
         var plus = version.IndexOf('+');
         if (plus >= 0)
         {

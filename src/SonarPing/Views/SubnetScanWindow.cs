@@ -1,10 +1,10 @@
 using System.Runtime.InteropServices;
 using Microsoft.UI;
-using Microsoft.UI.Input;
 using Microsoft.UI.Text;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
@@ -64,28 +64,33 @@ public sealed class SubnetScanWindow : Window
         {
             Header = "Adapter",
             HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Bottom,
             DisplayMemberPath = nameof(NetworkAdapterInfo.DisplayLabel),
-            MinWidth = 280
+            MinWidth = 280,
+            MinHeight = 32,
+            FontSize = 14
         };
         _subnetBox = new TextBox
         {
             Header = "Subnet / host",
             PlaceholderText = "192.168.1.0/24",
-            FontFamily = new FontFamily(MonoFont),
-            FontSize = 12
+            VerticalAlignment = VerticalAlignment.Bottom,
+            MinHeight = 32,
+            FontSize = 14
         };
         _startStopButton = new Button
         {
             Content = "Start Scan",
             MinWidth = 120,
             MinHeight = 32,
+            Height = 32,
+            FontSize = 14,
             VerticalAlignment = VerticalAlignment.Bottom,
             Style = (Style)Application.Current.Resources["AccentButtonStyle"]
         };
         _statusStrip = new TextBlock
         {
             FontSize = 12,
-            FontFamily = new FontFamily(MonoFont),
             TextWrapping = TextWrapping.Wrap,
             VerticalAlignment = VerticalAlignment.Center
         };
@@ -405,6 +410,7 @@ public sealed class SubnetScanWindow : Window
             VerticalAlignment = VerticalAlignment.Stretch,
             Margin = new Thickness(2, 2, 2, 2)
         };
+        ToolTipService.SetPlacement(hover, PlacementMode.Bottom);
 
         var content = new StackPanel
         {
@@ -453,7 +459,11 @@ public sealed class SubnetScanWindow : Window
             var clickable = _vm.CanAddFromGrid && !_vm.IsScanning && cellVm.Success;
             hover.IsHitTestVisible = true;
             hover.CanHighlight = clickable;
-            hover.SetHandCursor(clickable);
+            ToolTipService.SetToolTip(
+                hover,
+                clickable
+                    ? $"Click to add {row.AddressText} as {ScanColumnInfo.Header(kind)}"
+                    : null);
             if (!clickable)
             {
                 hover.ClearHighlight();
@@ -651,13 +661,6 @@ internal sealed class ScanHoverCell : Grid
         PointerEntered += OnPointerEntered;
         PointerExited += OnPointerExited;
         PointerCanceled += OnPointerExited;
-    }
-
-    public void SetHandCursor(bool hand)
-    {
-        ProtectedCursor = hand
-            ? InputSystemCursor.Create(InputSystemCursorShape.Hand)
-            : InputSystemCursor.Create(InputSystemCursorShape.Arrow);
     }
 
     public void ClearHighlight()

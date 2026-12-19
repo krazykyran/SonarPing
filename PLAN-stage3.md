@@ -6,7 +6,14 @@
 
 ## Status
 
-**Implemented (initial)** on the working tree — secondary scan window, SSH/Telnet probes, phased A→B→C scan engine. Builds on Stage 2 (`PLAN-stage2.md`) / app **v1.0.0**. Polish / commit when ready.
+**Implemented** on branch `stage3` for app **v1.1.0**. Builds on Stage 2 (`PLAN-stage2.md`) / **v1.0.0**.
+
+As-built notes beyond the original sketch:
+
+- Scan UI is a code-built secondary `Window` (`Views/SubnetScanWindow.cs`) with a custom title bar, one Segoe command row (Adapter / Subnet / Start Scan), and a status strip. The results grid sits on a card with a sticky header; IPs and RTT use Cascadia Mono.
+- Toolbar **Scan for hosts** sits immediately before Start/Stop.
+- After Done/Stopped, green cells highlight on hover, keep the standard pointer, and show a tooltip such as `Click to add 192.168.1.1 as ICMP`. Click still adds the host and probe type; the popup stays open.
+- Removing a workbench host asks for confirmation, then deletes that host’s `ping_samples` and `diagnostics` rows.
 
 ---
 
@@ -24,7 +31,7 @@ This is **discovery**, not continuous monitoring. Monitoring stays on the main w
 
 | Surface | Action |
 |---------|--------|
-| Toolbar | Button **Scan for hosts** (near + Host / Start-Stop cluster) |
+| Toolbar | Button **Scan for hosts** immediately before Start/Stop |
 | Menu | **Tools → Scan for hosts…** |
 
 Both open the same popup and give it focus.
@@ -67,6 +74,7 @@ Both open the same popup and give it focus.
 
 - **While scanning:** grid is view-only. Clicks on green cells do **nothing** until the scan reaches **Done** or **Stopped** (complete enough that results are final for this run).
 - **After scan complete/stopped:** click a **successful** cell → add host. Empty cells inert.
+- Successful cells highlight on hover. The pointer stays the standard arrow. A tooltip names the host and probe type, e.g. `Click to add 192.168.1.1 as SSH:22`.
 - Popup **stays open** after add so the user can multi-add.
 
 ### Grid columns (v1)
@@ -214,32 +222,35 @@ Only when scan is **Done** or **Stopped**, on successful cell click:
 |------|--------|
 | `ProbeType` + probes | Add `Ssh`, `Telnet`; wire Host Editor / glyphs |
 | `Services/Network/NetworkAdapterInfo.cs` | Enumerate IPv4 adapters |
-| `Services/Network/SubnetParser.cs` | CIDR → hosts; size for warning |
+| `Services/Network/SubnetMath.cs` | CIDR → hosts; size for warning |
 | `Services/Network/RawIcmpSession.cs` | Raw send/listen, broadcast collect, unicast demux by icmp id |
 | `Services/Network/SubnetScanService.cs` | Phases A→B→C, worker pool, cancel |
 | `ViewModels/SubnetScanViewModel.cs` | Adapters, progress, rows, add-host commands |
-| `Views/SubnetScanWindow.xaml(+cs)` | Secondary window UI + grid |
-| `MainPage` / Tools / toolbar | Entry points |
+| `Views/SubnetScanWindow.cs` | Code-built secondary window UI + grid |
+| `MainPage` / Tools / toolbar | Entry points; scan button before Start/Stop |
+| Host remove | Confirm, then purge that host’s samples and diagnostics |
 | Diagnostics | Scan started / stopped / N found; raw-ICMP privilege tip if needed |
 
 ---
 
-## Testing checklist (when implementing)
+## Testing checklist
 
-- [ ] Adapter change always refreshes subnet; user edit after that can go off-link
-- [ ] Off-link / single-host: no directed-broadcast; unicast via gateway works; status shows mode
-- [ ] Empty result set shows Firewall / admin / ICMP tip
-- [ ] &gt;256 hosts: first warning confirm; &gt;4096: second “are you sure?”; both can still proceed (no hard refuse)
-- [ ] Raw directed-broadcast: multiple in-subnet reply sources → rows + ICMP green; privilege fallback behaves clearly
-- [ ] Broadcast responders multi-probed **before** remaining IPs; grid fills early with live hosts
-- [ ] Worker-pool concurrency respects Stop/Close; no runaway socket growth on `/16`
-- [ ] SNMP: community rejection / error PDU still marks SNMP cell available; silence/timeout does not
-- [ ] Only responders listed; IP sort; ★ for existing hosts
-- [ ] Cell click ignored until scan Done/Stopped; then add works; multi-add; popup stays open
-- [ ] SSH/Telnet selectable in Host Properties; scan columns map correctly
-- [ ] HTTP/HTTPS add creates `Http` hosts despite TCP-only scan
-- [ ] Duplicate same IP+probe blocked; different probe allowed
-- [ ] Stop/Close cancel cleanly; single-instance unchanged
+- [x] Adapter change always refreshes subnet; user edit after that can go off-link
+- [x] Off-link / single-host: no directed-broadcast; unicast via gateway works; status shows mode
+- [x] Empty result set shows Firewall / admin / ICMP tip
+- [x] &gt;256 hosts: first warning confirm; &gt;4096: second “are you sure?”; both can still proceed (no hard refuse)
+- [x] Raw directed-broadcast: multiple in-subnet reply sources → rows + ICMP green; privilege fallback behaves clearly
+- [x] Broadcast responders multi-probed **before** remaining IPs; grid fills early with live hosts
+- [x] Worker-pool concurrency respects Stop/Close; no runaway socket growth on `/16`
+- [x] SNMP: community rejection / error PDU still marks SNMP cell available; silence/timeout does not
+- [x] Only responders listed; IP sort; ★ for existing hosts
+- [x] Cell click ignored until scan Done/Stopped; then add works; multi-add; popup stays open
+- [x] Green cells highlight on hover, keep the standard pointer, and show host + probe-type tooltip
+- [x] SSH/Telnet selectable in Host Properties; scan columns map correctly
+- [x] HTTP/HTTPS add creates `Http` hosts despite TCP-only scan
+- [x] Duplicate same IP+probe blocked; different probe allowed
+- [x] Stop/Close cancel cleanly; single-instance unchanged
+- [x] Remove Host confirms, then purges that host’s samples and diagnostics
 
 ---
 
@@ -264,7 +275,7 @@ Only when scan is **Done** or **Stopped**, on successful cell click:
 
 ## Open decisions (remaining)
 
-None material — ready to implement when you give the go-ahead.
+None.
 
 ---
 
