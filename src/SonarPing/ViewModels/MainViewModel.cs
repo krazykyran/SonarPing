@@ -174,7 +174,14 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
         _statusTimer = _dispatcher.CreateTimer();
         _statusTimer.Interval = TimeSpan.FromSeconds(10);
-        _statusTimer.Tick += (_, _) => RefreshStatusMetrics();
+        _statusTimer.Tick += (_, _) =>
+        {
+            RefreshStatusMetrics();
+            if (IsRunning)
+            {
+                Timeline.AdvanceLiveIfFollowing();
+            }
+        };
         _statusTimer.Start();
 
         RefreshStatusMetrics();

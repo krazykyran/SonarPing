@@ -6,14 +6,29 @@
 
 ## Status
 
-**Implemented** on branch `stage3` for app **v1.1.0**. Builds on Stage 2 (`PLAN-stage2.md`) / **v1.0.0**.
+**Implemented** for app **v1.1.0** (branch `stage3`, merged to `main`), with follow-up fixes in **v1.1.1** and **v1.2.0**. Builds on Stage 2 (`PLAN-stage2.md`) / **v1.0.0**.
 
 As-built notes beyond the original sketch:
 
 - Scan UI is a code-built secondary `Window` (`Views/SubnetScanWindow.cs`) with a custom title bar, one Segoe command row (Adapter / Subnet / Start Scan), and a status strip. The results grid sits on a card with a sticky header; IPs and RTT use Cascadia Mono.
-- Toolbar **Scan for hosts** sits immediately before Start/Stop.
+- Toolbar **Scan for hosts** sits immediately before Start/Stop. In the **Tools** menu, **Scan for hosts…** is the first item, above Start/Stop.
 - After Done/Stopped, green cells highlight on hover, keep the standard pointer, and show a tooltip such as `Click to add 192.168.1.1 as ICMP`. Click still adds the host and probe type; the popup stays open.
 - Removing a workbench host asks for confirmation, then deletes that host’s `ping_samples` and `diagnostics` rows.
+
+### Post-release fixes
+
+**v1.1.1**
+
+- **Scan for hosts night theme:** the results card, header, and rows used the default (light) brushes, so they stayed whitish in Dark mode. Brushes now resolve from the active Dark/Light theme dictionary and refresh on theme change.
+- **Tools menu order:** **Scan for hosts…** moved above Start/Stop.
+
+**v1.2.0**
+
+- **7d zoom hang:** at 7d every chart reloaded its whole week of samples (about 221k rows across 8 hosts) on the UI thread, and Live follow repeated that for every chart on every new sample, so the app stopped responding. Now:
+  - Chart data loads and downsamples on a background thread; the UI thread only draws (`HostChartViewModel`).
+  - At most one load runs per chart; requests that arrive mid-load collapse into one follow-up pass.
+  - Each chart keeps its loaded window and fetches only newer samples as Live follow advances, using a light `timestamp / success / rtt` query (`SampleRepository.GetChartPoints`, `Models/ChartPoint`).
+  - Live follow redraws every sample up to 1h, about every 5 s at 4h, and about every 30 s at 24h / 7d (`ChartTimelineCoordinator`). The 10 s status timer picks up held-back samples.
 
 ---
 
@@ -251,6 +266,8 @@ Only when scan is **Done** or **Stopped**, on successful cell click:
 - [x] Duplicate same IP+probe blocked; different probe allowed
 - [x] Stop/Close cancel cleanly; single-instance unchanged
 - [x] Remove Host confirms, then purges that host’s samples and diagnostics
+- [x] Scan for hosts card and grid follow Dark and Light themes (v1.1.1)
+- [x] 7d zoom with a week of data across 8 hosts stays responsive; rapid zoom switching and Live follow do not stall the UI (v1.2.0)
 
 ---
 

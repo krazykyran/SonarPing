@@ -43,10 +43,19 @@ public sealed partial class HostChartViewModel : ObservableObject, IDisposable
     private double? _manualYMax;
     private double _currentYMax = 100.0;
 
-    private IReadOnlyList<PingSample> _plottedSamples = Array.Empty<PingSample>();
+    private ChartPoint[] _plottedPoints = Array.Empty<ChartPoint>();
     private Marker? _hoverMarker;
     private Text? _hoverLabel;
     private int _hoverIndex = -1;
+
+    // Only touched by BuildFrame; RunRefreshLoopAsync keeps at most one frame build in flight.
+    private readonly List<ChartPoint> _cachedPoints = new();
+    private DateTimeOffset _cachedStart;
+    private DateTimeOffset _cachedEnd;
+    private bool _hasCache;
+
+    private bool _refreshRunning;
+    private bool _refreshQueued;
 
     public HostViewModel Host { get; }
 
@@ -98,7 +107,7 @@ public sealed partial class HostChartViewModel : ObservableObject, IDisposable
         SyncThemeFromControl();
         ConfigureHorizontalOnlyInteraction(_plotControl);
         ApplyChrome(_plotControl.Plot);
-        RefreshPlot();
+        RequestRefresh();
     }
 
     public void Detach(WinUIPlot? expectedControl = null)
@@ -332,19 +341,185 @@ public sealed partial class HostChartViewModel : ObservableObject, IDisposable
         _isDarkTheme = theme == ElementTheme.Dark;
     }
 
-    public void RefreshPlotSafe()
+    public void RefreshPlotSafe() => RequestRefresh();
+
+    private void RequestRefresh()
     {
+        if (_disposed || _plotControl is null)
+        {
+            return;
+        }
+
+        if (_refreshRunning)
+        {
+            _refreshQueued = true;
+            return;
+        }
+
+        _ = RunRefreshLoopAsync();
+    }
+
+    /// <summary>
+    /// Loads and downsamples off the UI thread, then renders on it. Requests that arrive
+    /// mid-load collapse into one follow-up pass so wide windows never queue up redraws.
+    /// </summary>
+    private async Task RunRefreshLoopAsync()
+    {
+        _refreshRunning = true;
         try
         {
-            RefreshPlot();
+            do
+            {
+                _refreshQueued = false;
+                var request = new FrameRequest(
+                    Host.IdString,
+                    _timeline.ViewportStart,
+                    _timeline.ViewportEnd,
+                    Math.Max(1, Host.Config.IntervalSeconds));
+
+                ChartFrame frame;
+                try
+                {
+                    frame = await Task.Run(() => BuildFrame(request));
+                }
+                catch
+                {
+                    // Never let chart loading issues take down the app.
+                    continue;
+                }
+
+                if (_disposed || _plotControl is null)
+                {
+                    return;
+                }
+
+                try
+                {
+                    RenderFrame(frame);
+                }
+                catch
+                {
+                    // Never let chart rendering issues take down the app.
+                }
+            }
+            while (_refreshQueued && !_disposed && _plotControl is not null);
         }
-        catch
+        finally
         {
-            // Never let chart rendering issues take down the app.
+            _refreshRunning = false;
         }
     }
 
-    private void RefreshPlot()
+    private ChartFrame BuildFrame(FrameRequest request)
+    {
+        var raw = LoadPoints(request.HostId, request.Start, request.End);
+        var statsText = FormatViewportStats(raw);
+
+        var halfSampleDays = TimeSpan.FromSeconds(request.IntervalSeconds * 0.5).TotalDays;
+        var noDataGapDays = TimeSpan.FromSeconds(Math.Max(12, request.IntervalSeconds * 2.4)).TotalDays;
+
+        // For 24h/7d viewports, decimate for crisp rendering while preserving spikes, failures, and gaps.
+        var downsampled = raw.Count > DownsampleThreshold;
+        var points = downsampled ? DownsamplePreservingExtremes(raw) : raw.ToArray();
+
+        var xs = new double[points.Length];
+        var ys = new double[points.Length];
+        var failed = new bool[points.Length];
+        for (var i = 0; i < points.Length; i++)
+        {
+            var point = points[i];
+            xs[i] = point.TimestampUtc.UtcDateTime.ToOADate();
+            failed[i] = !point.Success;
+            ys[i] = point.Success && point.RttMs is long rtt && rtt >= 0 ? rtt : double.NaN;
+        }
+
+        // For downsampled multi-day series, widen effective gap check to avoid false no-data bands between buckets.
+        var gapDays = downsampled
+            ? Math.Max(noDataGapDays, (request.End - request.Start).TotalDays / DownsampleBuckets * 2.5)
+            : noDataGapDays;
+
+        // Cap high-latency markers at 250 so 7d views are never overwhelmed.
+        var warningMarkers = new List<double>();
+        foreach (var evt in _diagnostics.GetInRange(request.HostId, request.Start, request.End))
+        {
+            if (evt.Kind != DiagnosticKind.HighLatency)
+            {
+                continue;
+            }
+
+            warningMarkers.Add(evt.Timestamp.UtcDateTime.ToOADate());
+            if (warningMarkers.Count >= 250)
+            {
+                break;
+            }
+        }
+
+        return new ChartFrame(
+            request.Start,
+            request.End,
+            points,
+            xs,
+            ys,
+            failed,
+            gapDays,
+            halfSampleDays,
+            statsText,
+            warningMarkers.ToArray());
+    }
+
+    /// <summary>
+    /// Reuses the previous window's samples when the new window overlaps it and extends forward
+    /// (Live follow, refreshes in place), fetching only the newer tail from SQLite.
+    /// </summary>
+    private List<ChartPoint> LoadPoints(string hostId, DateTimeOffset start, DateTimeOffset end)
+    {
+        var canExtend = _hasCache && start >= _cachedStart && start <= _cachedEnd && end >= _cachedEnd;
+        if (!canExtend)
+        {
+            _cachedPoints.Clear();
+            _cachedPoints.AddRange(_samples.GetChartPoints(hostId, start, end));
+        }
+        else
+        {
+            var keepFrom = FirstIndexAtOrAfter(_cachedPoints, start);
+            if (keepFrom > 0)
+            {
+                _cachedPoints.RemoveRange(0, keepFrom);
+            }
+
+            var tail = _cachedPoints.Count > 0
+                ? _samples.GetChartPoints(hostId, _cachedPoints[^1].TimestampUtc, end, fromExclusive: true)
+                : _samples.GetChartPoints(hostId, start, end);
+            _cachedPoints.AddRange(tail);
+        }
+
+        _cachedStart = start;
+        _cachedEnd = end;
+        _hasCache = true;
+        return _cachedPoints;
+    }
+
+    private static int FirstIndexAtOrAfter(List<ChartPoint> points, DateTimeOffset instant)
+    {
+        var lo = 0;
+        var hi = points.Count;
+        while (lo < hi)
+        {
+            var mid = lo + ((hi - lo) / 2);
+            if (points[mid].TimestampUtc < instant)
+            {
+                lo = mid + 1;
+            }
+            else
+            {
+                hi = mid;
+            }
+        }
+
+        return lo;
+    }
+
+    private void RenderFrame(ChartFrame frame)
     {
         if (_plotControl is null)
         {
@@ -355,48 +530,12 @@ public sealed partial class HostChartViewModel : ObservableObject, IDisposable
         plot.Clear();
         ApplyChrome(plot);
 
-        var start = _timeline.ViewportStart;
-        var end = _timeline.ViewportEnd;
-        var raw = _samples.GetInRange(Host.IdString, start, end);
-        UpdateViewportStats(raw);
-
-        var intervalSec = Math.Max(1, Host.Config.IntervalSeconds);
-        var halfSampleDays = TimeSpan.FromSeconds(intervalSec * 0.5).TotalDays;
-        var noDataGapDays = TimeSpan.FromSeconds(Math.Max(12, intervalSec * 2.4)).TotalDays;
-
-        // For 24h/7d viewports, decimate for crisp rendering while preserving spikes, failures, and gaps.
-        var data = raw.Count > DownsampleThreshold
-            ? DownsamplePreservingExtremes(raw, noDataGapDays)
-            : raw;
-
-        _plottedSamples = data;
+        ViewportStatsText = frame.StatsText;
+        _plottedPoints = frame.Points;
         _hoverIndex = -1;
 
-        var xs = new List<double>(data.Count);
-        var ys = new List<double>(data.Count);
-        var failed = new List<bool>(data.Count);
-
-        foreach (var sample in data)
-        {
-            xs.Add(sample.TimestampUtc.UtcDateTime.ToOADate());
-            failed.Add(!sample.Success);
-            if (sample.Success && sample.RttMs is long rtt && rtt >= 0)
-            {
-                ys.Add(rtt);
-            }
-            else
-            {
-                ys.Add(double.NaN);
-            }
-        }
-
-        // For downsampled multi-day series, widen effective gap check to avoid false no-data bands between buckets.
-        var effectiveGapDays = raw.Count > DownsampleThreshold
-            ? Math.Max(noDataGapDays, (end - start).TotalDays / DownsampleBuckets * 2.5)
-            : noDataGapDays;
-
-        AddNoDataRegions(plot, xs, effectiveGapDays);
-        AddOutageRegions(plot, xs, failed, effectiveGapDays, halfSampleDays);
+        AddNoDataRegions(plot, frame.Xs, frame.GapDays);
+        AddOutageRegions(plot, frame.Xs, frame.Failed, frame.GapDays, frame.HalfSampleDays);
 
         if (Host.Config.ShowWarningThresholdLine && Host.Config.WarningThresholdMs > 0)
         {
@@ -406,31 +545,18 @@ public sealed partial class HostChartViewModel : ObservableObject, IDisposable
             thresholdLine.LinePattern = LinePattern.Dashed;
         }
 
-        AddRttSeries(plot, xs, ys, effectiveGapDays);
+        AddRttSeries(plot, frame.Xs, frame.Ys, frame.GapDays);
 
-        // Draw high-latency warning markers (cap at 250 on 7d views so markers never overwhelm the plot).
-        var diagEvents = _diagnostics.GetInRange(Host.IdString, start, end);
-        var warningMarkers = 0;
-        foreach (var evt in diagEvents)
+        foreach (var x in frame.WarningMarkers)
         {
-            if (evt.Kind != DiagnosticKind.HighLatency)
-            {
-                continue;
-            }
-
-            if (++warningMarkers > 250)
-            {
-                break;
-            }
-
-            var marker = plot.Add.VerticalLine(evt.Timestamp.UtcDateTime.ToOADate());
+            var marker = plot.Add.VerticalLine(x);
             marker.Color = WarningLine;
             marker.LineWidth = 1.25f;
             marker.LinePattern = LinePattern.DenselyDashed;
         }
 
         plot.Axes.Bottom.TickGenerator = new LocalTimeFromUtcTickGenerator();
-        plot.Axes.SetLimitsX(start.UtcDateTime.ToOADate(), end.UtcDateTime.ToOADate());
+        plot.Axes.SetLimitsX(frame.Start.UtcDateTime.ToOADate(), frame.End.UtcDateTime.ToOADate());
 
         var defaultMax = Host.Config.WarningThresholdMs > 0
             ? Math.Clamp((double)Host.Config.WarningThresholdMs, MinYMaxMs, MaxYMaxMs)
@@ -441,12 +567,11 @@ public sealed partial class HostChartViewModel : ObservableObject, IDisposable
         _plotControl.Refresh();
     }
 
-    private void UpdateViewportStats(IReadOnlyList<PingSample> raw)
+    private static string FormatViewportStats(IReadOnlyList<ChartPoint> raw)
     {
         if (raw.Count == 0)
         {
-            ViewportStatsText = "no samples in range";
-            return;
+            return "no samples in range";
         }
 
         long min = long.MaxValue;
@@ -472,33 +597,28 @@ public sealed partial class HostChartViewModel : ObservableObject, IDisposable
 
         if (okCount == 0)
         {
-            ViewportStatsText = $"100% loss ({lossCount} failed)";
-            return;
+            return $"100% loss ({lossCount} failed)";
         }
 
         var avg = (long)Math.Round(sum / (double)okCount);
         var lossPct = lossCount > 0
             ? $" · {lossCount * 100.0 / raw.Count:0.#}% loss"
             : string.Empty;
-        ViewportStatsText = $"min {min} · avg {avg} · max {max} ms{lossPct}";
+        return $"min {min} · avg {avg} · max {max} ms{lossPct}";
     }
 
     /// <summary>
     /// Bucket downsampling preserving min/max RTT spikes, outages, and stop/start gaps.
     /// </summary>
-    private static IReadOnlyList<PingSample> DownsamplePreservingExtremes(
-        IReadOnlyList<PingSample> raw,
-        double noDataGapDays)
+    private static ChartPoint[] DownsamplePreservingExtremes(IReadOnlyList<ChartPoint> raw)
     {
-        var result = new List<PingSample>(DownsampleBuckets * 2);
+        var result = new List<ChartPoint>(DownsampleBuckets * 3);
         var bucketSize = Math.Max(2, raw.Count / DownsampleBuckets);
+        var picks = new List<int>(3);
 
         for (var i = 0; i < raw.Count; i += bucketSize)
         {
             var end = Math.Min(raw.Count, i + bucketSize);
-            PingSample? minSample = null;
-            PingSample? maxSample = null;
-            PingSample? failSample = null;
             var minIdx = -1;
             var maxIdx = -1;
             var failIdx = -1;
@@ -508,43 +628,39 @@ public sealed partial class HostChartViewModel : ObservableObject, IDisposable
                 var s = raw[j];
                 if (!s.Success)
                 {
-                    if (failSample is null)
+                    if (failIdx < 0)
                     {
-                        failSample = s;
                         failIdx = j;
                     }
                 }
                 else if (s.RttMs is long rtt)
                 {
-                    if (minSample is null || rtt < (minSample.RttMs ?? long.MaxValue))
+                    if (minIdx < 0 || rtt < raw[minIdx].RttMs!.Value)
                     {
-                        minSample = s;
                         minIdx = j;
                     }
 
-                    if (maxSample is null || rtt > (maxSample.RttMs ?? long.MinValue))
+                    if (maxIdx < 0 || rtt > raw[maxIdx].RttMs!.Value)
                     {
-                        maxSample = s;
                         maxIdx = j;
                     }
                 }
             }
 
             // Emit chosen representatives in original chronological order.
-            var picks = new List<(int Idx, PingSample Sample)>(3);
-            if (minSample is not null) picks.Add((minIdx, minSample));
-            if (maxSample is not null && maxIdx != minIdx) picks.Add((maxIdx, maxSample));
-            if (failSample is not null) picks.Add((failIdx, failSample));
-            picks.Sort((a, b) => a.Idx.CompareTo(b.Idx));
+            picks.Clear();
+            if (minIdx >= 0) picks.Add(minIdx);
+            if (maxIdx >= 0 && maxIdx != minIdx) picks.Add(maxIdx);
+            if (failIdx >= 0) picks.Add(failIdx);
+            picks.Sort();
 
-            foreach (var pick in picks)
+            foreach (var idx in picks)
             {
-                result.Add(pick.Sample);
+                result.Add(raw[idx]);
             }
         }
 
-        _ = noDataGapDays;
-        return result;
+        return result.ToArray();
     }
 
     private void EnsureHoverOverlays(Plot plot)
@@ -576,7 +692,7 @@ public sealed partial class HostChartViewModel : ObservableObject, IDisposable
 
     private void OnPlotPointerMoved(object sender, PointerRoutedEventArgs e)
     {
-        if (_plotControl is null || _plottedSamples.Count == 0)
+        if (_plotControl is null || _plottedPoints.Length == 0)
         {
             return;
         }
@@ -602,11 +718,11 @@ public sealed partial class HostChartViewModel : ObservableObject, IDisposable
 
     private void OnPlotPointerExited(object sender, PointerRoutedEventArgs e) => HideHover();
 
-    private bool TryFindNearestPoint(Pixel mousePixel, out int index, out PingSample sample)
+    private bool TryFindNearestPoint(Pixel mousePixel, out int index, out ChartPoint sample)
     {
         index = -1;
-        sample = null!;
-        if (_plotControl is null || _plottedSamples.Count == 0)
+        sample = default;
+        if (_plotControl is null || _plottedPoints.Length == 0)
         {
             return false;
         }
@@ -622,9 +738,9 @@ public sealed partial class HostChartViewModel : ObservableObject, IDisposable
         var bestDistSq = double.MaxValue;
         var maxDistSq = HoverSnapPixels * HoverSnapPixels;
 
-        for (var i = 0; i < _plottedSamples.Count; i++)
+        for (var i = 0; i < _plottedPoints.Length; i++)
         {
-            var candidate = _plottedSamples[i];
+            var candidate = _plottedPoints[i];
             var x = candidate.TimestampUtc.UtcDateTime.ToOADate();
             var y = candidate.Success && candidate.RttMs is long rtt && rtt >= 0 ? rtt : 0;
             var pixel = plot.GetPixel(new Coordinates(x, y));
@@ -648,11 +764,11 @@ public sealed partial class HostChartViewModel : ObservableObject, IDisposable
         }
 
         index = bestIndex;
-        sample = _plottedSamples[bestIndex];
+        sample = _plottedPoints[bestIndex];
         return true;
     }
 
-    private void ShowHover(PingSample sample)
+    private void ShowHover(ChartPoint sample)
     {
         if (_plotControl is null || _hoverMarker is null || _hoverLabel is null)
         {
@@ -892,6 +1008,24 @@ public sealed partial class HostChartViewModel : ObservableObject, IDisposable
         _timeline.TimelineChanged -= OnTimelineChanged;
         Detach();
     }
+
+    private readonly record struct FrameRequest(
+        string HostId,
+        DateTimeOffset Start,
+        DateTimeOffset End,
+        int IntervalSeconds);
+
+    private sealed record ChartFrame(
+        DateTimeOffset Start,
+        DateTimeOffset End,
+        ChartPoint[] Points,
+        double[] Xs,
+        double[] Ys,
+        bool[] Failed,
+        double GapDays,
+        double HalfSampleDays,
+        string StatsText,
+        double[] WarningMarkers);
 
     /// <summary>
     /// Keeps plot X-coordinates in UTC OADates while placing and formatting bottom-axis ticks in local time.

@@ -10,6 +10,7 @@ namespace SonarPing.ViewModels;
 public sealed partial class ChartTimelineCoordinator : ObservableObject
 {
     private bool _isSyncing;
+    private DateTimeOffset _lastRangeAppliedUtc = DateTimeOffset.MinValue;
 
     [ObservableProperty]
     public partial DateTimeOffset ViewportStart { get; set; }
@@ -58,8 +59,23 @@ public sealed partial class ChartTimelineCoordinator : ObservableObject
             return;
         }
 
-        ApplyRange(DateTimeOffset.UtcNow - ViewportWidth, ViewportWidth, source: null);
+        var now = DateTimeOffset.UtcNow;
+        if (now - _lastRangeAppliedUtc < LiveAdvanceInterval(ViewportWidth))
+        {
+            return;
+        }
+
+        ApplyRange(now - ViewportWidth, ViewportWidth, source: null);
     }
+
+    /// <summary>
+    /// On wide windows one pixel spans minutes, so redrawing every chart on every sample
+    /// only burns UI time. Callers must also tick this periodically to pick up throttled samples.
+    /// </summary>
+    private static TimeSpan LiveAdvanceInterval(TimeSpan width) =>
+        width <= TimeSpan.FromHours(1)
+            ? TimeSpan.Zero
+            : TimeSpan.FromSeconds(Math.Min(30, width.TotalSeconds / 2880));
 
     public void CenterOn(DateTimeOffset instantUtc)
     {
@@ -104,6 +120,7 @@ public sealed partial class ChartTimelineCoordinator : ObservableObject
         try
         {
             _isSyncing = true;
+            _lastRangeAppliedUtc = DateTimeOffset.UtcNow;
             ViewportStart = startUtc;
             ViewportWidth = width;
             UpdateLabels();

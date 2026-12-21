@@ -68,6 +68,41 @@ public sealed class SampleRepository
         });
     }
 
+    public List<ChartPoint> GetChartPoints(
+        string hostId,
+        DateTimeOffset fromUtc,
+        DateTimeOffset toUtc,
+        bool fromExclusive = false)
+    {
+        return _db.Run(connection =>
+        {
+            using var cmd = connection.CreateCommand();
+            var fromOperator = fromExclusive ? ">" : ">=";
+            cmd.CommandText =
+                $"""
+                SELECT timestamp_utc, success, rtt_ms
+                FROM ping_samples
+                WHERE host_id = $hostId AND timestamp_utc {fromOperator} $from AND timestamp_utc <= $to
+                ORDER BY timestamp_utc ASC;
+                """;
+            cmd.Parameters.AddWithValue("$hostId", hostId);
+            cmd.Parameters.AddWithValue("$from", fromUtc.UtcDateTime.ToString("o"));
+            cmd.Parameters.AddWithValue("$to", toUtc.UtcDateTime.ToString("o"));
+
+            var list = new List<ChartPoint>();
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+            {
+                list.Add(new ChartPoint(
+                    DateTimeOffset.Parse(reader.GetString(0), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind),
+                    reader.GetInt64(1) == 1,
+                    reader.IsDBNull(2) ? null : reader.GetInt64(2)));
+            }
+
+            return list;
+        });
+    }
+
     public IReadOnlyList<PingSample> GetInRangeForHosts(
         IReadOnlyList<string> hostIds,
         DateTimeOffset fromUtc,
