@@ -55,7 +55,7 @@ JSON is used only for **Import / Export Hosts** (portable host lists), not as th
 
 ```
 SonarPing/
-  PLAN-stage0.md / PLAN-stage1.md / PLAN-stage2.md / PLAN-stage3.md
+  PLAN-stage0.md / PLAN-stage1.md / PLAN-stage2.md / PLAN-stage3.md / PLAN-stage4.md
   LICENSE
   src/SonarPing/                 # WinUI 3 app (MVVM)
     Controls/                    # Chart cards, pane splitters
@@ -69,6 +69,7 @@ SonarPing/
 
 ## Docs
 
+- [PLAN-stage4.md](PLAN-stage4.md) — Stage 4 iperf3 client/server and Cloudflare internet speed test (planned)
 - [PLAN-stage3.md](PLAN-stage3.md) — Stage 3 subnet host scan, SSH/Telnet, as-built notes, and v1.1.1 / v1.2.0 fixes
 - [PLAN-stage2.md](PLAN-stage2.md) — Stage 2 as-built scope and decisions
 - [PLAN-stage1.md](PLAN-stage1.md) / [PLAN-stage0.md](PLAN-stage0.md) — earlier stages
